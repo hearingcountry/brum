@@ -76,27 +76,26 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec2 aspectDelta = vec2(toCenter.x * uAspect, toCenter.y);
     float dist = length(aspectDelta);
 
-    // Protect center car & road horizon from speed blur
-    float edgeMask = smoothstep(0.22, 0.85, dist);
+    // Protect wider center car & road horizon so cruising & high-speed driving stay tack-sharp
+    float edgeMask = smoothstep(0.28, 0.90, dist);
 
     vec3 col;
 
-    // 3. Radial Speed Blur (6-tap fast gather) OR Tilt-Shift Macro Diorama Blur
+    // 3. Clean Peripheral Radial Speed Blur (6-tap gather) OR Subtle Podium Tilt-Shift
     float blurStrength = uSpeedBlur * edgeMask;
     if (blurStrength > 0.005) {
-      vec2 stepDir = toCenter * (0.048 * blurStrength);
-      vec3 acc = texture2D(tDiffuse, uv).rgb * 0.30;
+      vec2 stepDir = toCenter * (0.042 * blurStrength);
+      vec3 acc = texture2D(tDiffuse, uv).rgb * 0.32;
       acc += texture2D(tDiffuse, clamp(uv - stepDir * 0.35, 0.002, 0.998)).rgb * 0.22;
       acc += texture2D(tDiffuse, clamp(uv - stepDir * 0.72, 0.002, 0.998)).rgb * 0.18;
-      acc += texture2D(tDiffuse, clamp(uv - stepDir * 1.15, 0.002, 0.998)).rgb * 0.14;
-      acc += texture2D(tDiffuse, clamp(uv - stepDir * 1.60, 0.002, 0.998)).rgb * 0.10;
+      acc += texture2D(tDiffuse, clamp(uv - stepDir * 1.15, 0.002, 0.998)).rgb * 0.13;
+      acc += texture2D(tDiffuse, clamp(uv - stepDir * 1.60, 0.002, 0.998)).rgb * 0.09;
       acc += texture2D(tDiffuse, clamp(uv - stepDir * 2.05, 0.002, 0.998)).rgb * 0.06;
       col = acc;
     } else if (uTiltShift > 0.005) {
-      // Top & bottom macro diorama blur band
-      float band = smoothstep(0.16, 0.48, abs(uv.y - 0.5)) * uTiltShift;
+      float band = smoothstep(0.22, 0.50, abs(uv.y - 0.5)) * uTiltShift;
       if (band > 0.01) {
-        vec2 off = vec2(0.0038 / max(uAspect, 0.5), 0.0046) * band;
+        vec2 off = vec2(0.0032 / max(uAspect, 0.5), 0.0038) * band;
         vec3 acc = texture2D(tDiffuse, uv).rgb * 0.28;
         acc += texture2D(tDiffuse, clamp(uv + vec2(off.x, off.y), 0.002, 0.998)).rgb * 0.18;
         acc += texture2D(tDiffuse, clamp(uv + vec2(-off.x, off.y), 0.002, 0.998)).rgb * 0.18;
@@ -136,18 +135,24 @@ const FRAGMENT_SHADER = /* glsl */ `
 
     // 7. Surabaya Heat42 Golden Glare Warmth near Horizon
     if (uHeatShimmer > 0.005) {
-      float sunBand = smoothstep(0.25, 0.62, uv.y) * smoothstep(0.95, 0.62, uv.y);
-      col += vec3(0.16, 0.09, 0.02) * sunBand * uHeatShimmer * 0.45;
+      float sunBand = smoothstep(0.28, 0.62, uv.y) * smoothstep(0.95, 0.62, uv.y);
+      col += vec3(0.11, 0.065, 0.015) * sunBand * uHeatShimmer * 0.35;
     }
 
-    // 8. Subtle Warm 250gsm Cardstock Paper Grain + Soft Framing Vignette
+    // 8. Clean Filmic Contrast + Subtle Warm Golden Highlight Sheen + Micro-Film Grain
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    // Gentle sunlit highlight golden lift (crisp Meter Down sunlit glow without muddying shadows)
+    float hiMask = smoothstep(0.55, 1.35, lum);
+    col += vec3(0.032, 0.020, 0.005) * hiMask;
+    // Subtle crisp filmic micro-contrast
+    col = max(vec3(0.0), (col - 0.015) * 1.035);
+
     if (uGrainStrength > 0.0005) {
-      vec2 grainUv = uv * vec2(3.6 * uAspect, 3.6);
-      float paperSample = texture2D(uPaperGrain, grainUv).r - 0.5;
-      float microGrain = (hash12(uv * vec2(720.0, 405.0) + fract(uTime * 17.3)) - 0.5) * 0.45;
-      col += vec3(1.0, 0.95, 0.86) * ((paperSample + microGrain) * uGrainStrength);
-      float vig = smoothstep(0.58, 1.28, dist);
-      col *= 1.0 - vig * 0.14;
+      float grainCap = min(uGrainStrength, 0.004);
+      float microGrain = (hash12(uv * vec2(960.0, 540.0) + fract(uTime * 17.3)) - 0.5);
+      col += vec3(1.0, 0.98, 0.94) * (microGrain * grainCap);
+      float vig = smoothstep(0.68, 1.38, dist);
+      col *= 1.0 - vig * 0.08;
     }
 
     gl_FragColor = vec4(col, 1.0);
@@ -199,7 +204,7 @@ export class BrumPostShader {
         uTime: { value: 0 },
         uAspect: { value: this.width / Math.max(1, this.height) },
         uCenter: { value: new THREE.Vector2(0.5, 0.48) },
-        uGrainStrength: { value: 0.022 },
+        uGrainStrength: { value: 0.004 },
       },
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,

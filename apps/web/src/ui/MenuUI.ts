@@ -27,6 +27,7 @@ export interface TouchInputState {
 
 export interface MenuCallbacks {
   onStartRace: (circuitId: CircuitId, vehicleId: VehicleId, weatherId: WeatherId) => void;
+  onPreviewChanged: (circuitId: CircuitId, vehicleId: VehicleId, weatherId: WeatherId) => void;
   onResumeRace: () => void;
   onRestartRace: () => void;
   onReturnToTitle: () => void;
@@ -46,11 +47,21 @@ type ActiveModal =
   | 'pause'
   | 'results';
 
-const WEATHER_OPTIONS: Array<{ id: WeatherId; label: string; icon: string; hint: string }> = [
-  { id: 'dusk', label: 'Senja Dusk', icon: '🌇', hint: 'Cahaya sore emas & neon kota' },
-  { id: 'rain', label: 'Hujan Deras', icon: '🌧️', hint: 'Aspal licin, CTR drift makin panjang!' },
-  { id: 'heat42', label: 'Panas 42°C', icon: '🔥', hint: 'Grip lengket, awas mesin panas di luar terowongan!' },
+const WEATHER_OPTIONS: Array<{ id: WeatherId; label: string; shortLabel: string; hint: string }> = [
+  { id: 'dusk', label: 'Senja', shortLabel: 'Senja', hint: 'Cahaya sore emas & lampu kota' },
+  { id: 'heat42', label: 'Panas 42°C', shortLabel: 'Panas 42°C', hint: 'Aspal lengket, awas mesin panas di luar terowongan' },
+  { id: 'rain', label: 'Hujan', shortLabel: 'Hujan', hint: 'Aspal basah licin, drift lebih panjang' },
 ];
+
+const CIRCUIT_LOCATION_SUBTITLES: Record<CircuitId, string> = {
+  'jakarta-scbd': 'Jakarta · SCBD – Bundaran HI',
+  'surabaya-tunjungan': 'Surabaya · Jl. Tunjungan – Tugu Pahlawan',
+};
+
+const CIRCUIT_SHORT_LABELS: Record<CircuitId, string> = {
+  'jakarta-scbd': 'Jakarta SCBD',
+  'surabaya-tunjungan': 'Surabaya Tunjungan',
+};
 
 const QUALITY_OPTIONS: Array<{ id: QualityPreset; label: string }> = [
   { id: 'auto', label: 'Auto (60 FPS)' },
@@ -58,15 +69,6 @@ const QUALITY_OPTIONS: Array<{ id: QualityPreset; label: string }> = [
   { id: '720p', label: '720p' },
   { id: '540p', label: '540p' },
   { id: '360p', label: '360p' },
-];
-
-const LOADING_TIPS = [
-  'Tahan SPACE + Belok untuk CTR Power-Slide, lalu tekan SHIFT saat bar menyala!',
-  'Tekan SHIFT dua kali saat Nitro penuh untuk meledakkan SHOCKWAVE UNGU!',
-  'Kumpulkan 10 ⭐ Token untuk mode GACOR — semua Item jadi versi super!',
-  'Tabrak kursi Gultik, cone, dan kelapa Es Degan untuk isi Nitro tanpa melambat!',
-  'Tekan SPACE dua kali untuk 360 Flat-Spin Takedown lawan di sebelahmu!',
-  'Tekan H kapan saja untuk membunyikan Klakson Telolet Basuri!',
 ];
 
 function escapeHtml(raw: string): string {
@@ -105,8 +107,11 @@ export class MenuUI {
   private touchEl: HTMLDivElement;
   private toastEl: HTMLDivElement | null = null;
   private toastTimer: number | null = null;
+  private loadingFadeTimer: number | null = null;
+  private menuExitTimer: number | null = null;
 
   private activeModal: ActiveModal = 'none';
+  private controlsOpen = false;
   private garageTab: 'vehicles' | 'missions' | 'citywar' = 'vehicles';
   private lbCircuit: CircuitId = 'jakarta-scbd';
   private lastResults: { state: RaceRuntimeState; outcome: RecordedRaceOutcome } | null = null;
@@ -118,8 +123,6 @@ export class MenuUI {
     hopHeld: false,
     nitroHeld: false,
   };
-
-  private parallaxHandler: ((e: PointerEvent) => void) | null = null;
 
   constructor(root: HTMLElement, store: ProgressionStore, callbacks: MenuCallbacks) {
     this.root = root;
@@ -145,23 +148,37 @@ export class MenuUI {
   }
 
   public showLoading(percent: number, customTip?: string): void {
+    if (this.loadingFadeTimer !== null) {
+      window.clearTimeout(this.loadingFadeTimer);
+      this.loadingFadeTimer = null;
+    }
     const pct = Math.max(0, Math.min(100, Math.round(percent)));
-    const tip = customTip ?? LOADING_TIPS[Math.floor((pct / 20) % LOADING_TIPS.length)]!;
+    const tip = customTip ?? 'Menyiapkan jalanan kota...';
+    this.loadingEl.classList.remove('loading-overlay--fading');
     this.loadingEl.style.display = 'flex';
     this.loadingEl.innerHTML = `
-      <div class="paper-card loading-card">
-        <h1 class="loading-logo">BRUM!</h1>
+      <div class="glass-panel loading-card">
+        <h1 class="loading-logo">BRUM</h1>
         <p class="loading-tip">${escapeHtml(tip)}</p>
         <div class="loading-bar-track">
           <div class="loading-bar-fill" style="width:${pct}%"></div>
         </div>
-        <div class="loading-pct">MEMUAT SIRKUIT... ${pct}%</div>
+        <div class="loading-pct">${pct}%</div>
       </div>
     `;
   }
 
   public hideLoading(): void {
-    this.loadingEl.style.display = 'none';
+    if (this.loadingEl.style.display === 'none') return;
+    if (this.loadingFadeTimer !== null) {
+      window.clearTimeout(this.loadingFadeTimer);
+    }
+    this.loadingEl.classList.add('loading-overlay--fading');
+    this.loadingFadeTimer = window.setTimeout(() => {
+      this.loadingEl.style.display = 'none';
+      this.loadingEl.classList.remove('loading-overlay--fading');
+      this.loadingFadeTimer = null;
+    }, 240);
   }
 
   public setRacingTouchActive(active: boolean): void {
@@ -176,10 +193,32 @@ export class MenuUI {
     }
   }
 
-  public hideAllMenus(): void {
-    this.detachParallax();
+  public hideAllMenus(fadeOut = false): void {
+    if (this.menuExitTimer !== null) {
+      window.clearTimeout(this.menuExitTimer);
+      this.menuExitTimer = null;
+    }
     this.activeModal = 'none';
-    this.modalContainer.innerHTML = '';
+    this.controlsOpen = false;
+
+    const titleEl = this.modalContainer.querySelector('.title-screen');
+    if (fadeOut && titleEl) {
+      titleEl.classList.add('title-screen--exiting');
+      this.menuExitTimer = window.setTimeout(() => {
+        if (this.activeModal === 'none') {
+          this.modalContainer.innerHTML = '';
+        }
+        this.menuExitTimer = null;
+      }, 240);
+    } else {
+      this.modalContainer.innerHTML = '';
+    }
+  }
+
+  public refreshTitleIfActive(): void {
+    if (this.activeModal === 'title') {
+      this.showTitle();
+    }
   }
 
   public showToast(message: string): void {
@@ -193,114 +232,154 @@ export class MenuUI {
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {
       if (this.toastEl) this.toastEl.style.display = 'none';
-    }, 2200);
+    }, 2100);
   }
 
   public showTitle(): void {
-    this.detachParallax();
+    if (this.menuExitTimer !== null) {
+      window.clearTimeout(this.menuExitTimer);
+      this.menuExitTimer = null;
+    }
     this.activeModal = 'title';
     const profile = this.store.getProfile();
     const rank = this.store.getRankInfo();
-    const totalWar = Math.max(1, profile.cityWarScores.jakarta + profile.cityWarScores.surabaya);
-    const jktPct = Math.round((profile.cityWarScores.jakarta / totalWar) * 100);
-    const sbyPct = 100 - jktPct;
+    const selectedVeh = VEHICLES_BY_ID[profile.selectedVehicle];
+    const locationText = CIRCUIT_LOCATION_SUBTITLES[profile.selectedCircuit];
+    const bestMs = profile.bestTimesMs[profile.selectedCircuit];
+    const soundOn = profile.settings.sfxOn || profile.settings.musicOn;
 
-    // 14 animated falling Tabebuya petals
-    let petalsHtml = '';
-    for (let i = 0; i < 14; i++) {
-      const left = (i * 7.4 + (i % 3) * 2.5) % 98;
-      const dur = 7.5 + (i % 5) * 1.9;
-      const delay = -(i * 1.15);
-      const isGold = i % 3 === 0;
-      petalsHtml += `<span class="petal ${isGold ? 'petal--gold' : ''}" style="left:${left}%;animation-duration:${dur}s;animation-delay:${delay}s;"></span>`;
-    }
+    const circuitBtns = CIRCUITS.map((c) => {
+      const active = c.id === profile.selectedCircuit;
+      return `
+        <button class="seg-btn ${active ? 'seg-btn--active' : ''}" data-live-circuit="${c.id}">
+          ${CIRCUIT_SHORT_LABELS[c.id]}
+        </button>
+      `;
+    }).join('');
 
-    const soundLabel = profile.settings.sfxOn || profile.settings.musicOn ? '🔊' : '🔇';
+    const weatherBtns = WEATHER_OPTIONS.map((w) => {
+      const active = profile.selectedWeather === w.id;
+      return `
+        <button
+          class="weather-pill ${active ? 'weather-pill--active' : ''}"
+          data-live-weather="${w.id}"
+          title="${escapeHtml(w.hint)}"
+        >
+          ${w.shortLabel}
+        </button>
+      `;
+    }).join('');
+
+    const controlsPopoverHtml = this.controlsOpen
+      ? `
+        <div class="glass-panel controls-popover">
+          <div class="controls-popover-head">
+            <span>Kontrol Balapan</span>
+            <button class="switcher-link" data-action="toggle-controls">Tutup</button>
+          </div>
+          <div class="controls-popover-grid">
+            <div class="controls-popover-row"><span>Gas / Rem / Belok</span><span class="kbd">W S A D / ↑↓←→</span></div>
+            <div class="controls-popover-row"><span>Drift / Hop (2× = 360°)</span><span class="kbd">SPACE</span></div>
+            <div class="controls-popover-row"><span>Boost / Nitro (2× = Shockwave)</span><span class="kbd">SHIFT</span></div>
+            <div class="controls-popover-row"><span>Pakai Item (S+E Belakang)</span><span class="kbd">E</span></div>
+            <div class="controls-popover-row"><span>Klakson Basuri / Kamera</span><span class="kbd">H · C · V</span></div>
+          </div>
+          <div class="controls-popover-foot">
+            <button class="btn btn--ghost btn--sm" data-action="honk">📯 Tes Basuri</button>
+            <button class="btn btn--ghost btn--sm" data-action="open-circuit">Detail Sirkuit</button>
+          </div>
+        </div>
+      `
+      : '';
 
     this.modalContainer.innerHTML = `
       <div class="title-screen">
-        <div class="title-bg" id="brum-title-bg"></div>
-        <div class="title-vignette"></div>
-        <div class="petals-layer">${petalsHtml}</div>
+        <div class="title-edge-vignette"></div>
         <div class="title-layout">
-          <div class="title-top-row">
-            <div class="title-hero">
-              <div class="title-wordmark-wrap">
-                <h1 class="title-wordmark">BRUM!</h1>
+          <div class="title-top-bar">
+            <div class="title-brand">
+              <div class="title-wordmark-row">
+                <h1 class="title-wordmark">BRU<span>M</span></h1>
+                <span class="title-accent-slash" aria-hidden="true"></span>
               </div>
-              <div>
-                <span class="title-tagline">🏁 JAKARTA SCBD × SURABAYA TUNJUNGAN</span>
+              <div class="title-location-pill">
+                <span class="live-dot" aria-hidden="true"></span>
+                <span>${escapeHtml(locationText)}</span>
+                ${bestMs ? `<span class="title-pb-tag">PB ${formatRaceTime(bestMs)}</span>` : ''}
               </div>
-              <p class="title-sub">
-                Balap jalanan arcade pop-up diorama! CTR 3-Stage Drift, Shockwave Nitro, Klakson Basuri, &amp; Gas Melon 3kg!
-              </p>
             </div>
 
-            <div class="paper-card driver-passport">
-              <div class="passport-row">
-                <span class="passport-handle" data-action="edit-handle" title="Klik ubah nama">${escapeHtml(profile.handle)} ✏️</span>
-                <span class="passport-coins">Rp ${profile.coins.toLocaleString('id-ID')}</span>
+            <div class="title-utility-wrap">
+              <div class="title-utility-bar">
+                <button class="driver-chip" data-action="edit-handle" title="Profil & Nama Driver">
+                  <span>${escapeHtml(profile.handle)}</span>
+                  <span class="driver-chip-lvl">Lv.${rank.current.level}</span>
+                  <span class="driver-chip-coins">Rp ${profile.coins.toLocaleString('id-ID')}</span>
+                </button>
+                <span class="utility-divider" aria-hidden="true"></span>
+                <button class="utility-btn" data-action="open-garage">Garasi</button>
+                <button class="utility-btn" data-action="open-leaderboard">Ranking</button>
+                <button class="utility-btn ${this.controlsOpen ? 'utility-btn--active' : ''}" data-action="toggle-controls">Kontrol</button>
+                <button
+                  class="utility-btn utility-btn--icon"
+                  data-action="toggle-audio"
+                  title="${soundOn ? 'Matikan Audio (M)' : 'Aktifkan Audio (M)'}"
+                  aria-label="Toggle Audio"
+                >${soundOn ? '🔊' : '🔇'}</button>
               </div>
-              <div class="passport-rank-row">
-                <span>${rank.current.badge} Lv.${rank.current.level} ${escapeHtml(rank.current.title)}</span>
-                <span>${profile.xp} XP</span>
-              </div>
-              <div class="xp-bar-track">
-                <div class="xp-bar-fill" style="width:${Math.round(rank.progress01 * 100)}%"></div>
-              </div>
-              <div class="passport-actions">
-                <button class="brum-btn brum-btn--sm" data-action="honk" title="Tes Klakson Basuri">📯 BASURI</button>
-                <button class="brum-btn brum-btn--sm" data-action="toggle-audio" title="Mute/Unmute">${soundLabel} AUDIO</button>
-              </div>
+              ${controlsPopoverHtml}
             </div>
           </div>
 
-          <div class="title-bottom-row">
-            <div class="title-menu-stack">
-              <button class="brum-btn brum-btn--primary brum-btn--lg" data-action="open-circuit">
-                🔥 GASPOL! MULAI BALAP
-              </button>
-              <div class="title-secondary-grid">
-                <button class="brum-btn brum-btn--gold" data-action="open-garage">🔧 GARASI &amp; MISI</button>
-                <button class="brum-btn brum-btn--cyan" data-action="open-leaderboard">🏆 LEADERBOARD</button>
-                <button class="brum-btn" data-action="open-roadmap">🌐 MULTIPLAYER</button>
+          <div class="title-bottom-dock">
+            <div class="switcher-dock">
+              <div class="switcher-group">
+                <span class="switcher-label">Kota / Sirkuit</span>
+                <div class="segmented-control">${circuitBtns}</div>
+              </div>
+
+              <div class="switcher-group">
+                <span class="switcher-label">Cuaca</span>
+                <div class="weather-pills">${weatherBtns}</div>
+              </div>
+
+              <div class="switcher-group">
+                <div class="switcher-label-row">
+                  <span class="switcher-label">Kendaraan (${profile.unlockedVehicles.length}/${VEHICLES.length})</span>
+                  <button class="switcher-link" data-action="open-garage">Semua →</button>
+                </div>
+                <div class="vehicle-carousel">
+                  <button class="carousel-arrow" data-cycle-vehicle="-1" aria-label="Kendaraan sebelumnya">◀</button>
+                  <div class="carousel-info">
+                    <span class="driver-portrait driver-portrait--xs" style="${portraitBgStyle(selectedVeh.portraitIndex)}"></span>
+                    <div class="carousel-text">
+                      <span class="carousel-name">${escapeHtml(selectedVeh.name)}</span>
+                      <span class="carousel-driver">${escapeHtml(selectedVeh.driverName)}</span>
+                    </div>
+                  </div>
+                  <button class="carousel-arrow" data-cycle-vehicle="1" aria-label="Kendaraan berikutnya">▶</button>
+                </div>
               </div>
             </div>
 
-            <div class="paper-card title-citywar-chip">
-              <div class="citywar-mini-head">
-                <span>🌆 JAKARTA ${jktPct}%</span>
-                <span>PERANG KOTA</span>
-                <span>${sbyPct}% SURABAYA 🦈</span>
-              </div>
-              <div class="citywar-bar">
-                <div class="citywar-jkt" style="width:${jktPct}%"></div>
-                <div class="citywar-sby" style="width:${sbyPct}%"></div>
-              </div>
+            <div class="start-cta-wrap">
+              <button class="start-cta-btn" data-action="start-race">
+                <span class="start-cta-play">▶</span>
+                <span>MULAI BALAP</span>
+              </button>
+              <span class="start-cta-kbd">ENTER / SPACE</span>
             </div>
           </div>
         </div>
       </div>
     `;
 
-    // Subtle mouse parallax on Title Key Art
-    const bgEl = this.modalContainer.querySelector('#brum-title-bg') as HTMLElement | null;
-    if (bgEl) {
-      this.parallaxHandler = (e: PointerEvent) => {
-        const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * -18;
-        const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * -12;
-        bgEl.style.setProperty('--px', `${nx.toFixed(1)}px`);
-        bgEl.style.setProperty('--py', `${ny.toFixed(1)}px`);
-      };
-      window.addEventListener('pointermove', this.parallaxHandler, { passive: true });
-    }
-
     this.bindTitleEvents();
   }
 
   public showCircuitPicker(): void {
-    this.detachParallax();
     this.activeModal = 'circuit';
+    this.controlsOpen = false;
     const profile = this.store.getProfile();
     const hasGhost = this.store.hasGhost(profile.selectedCircuit);
 
@@ -309,24 +388,24 @@ export class MenuUI {
       const bestMs = profile.bestTimesMs[c.id];
       const bestMedal = profile.bestMedals[c.id] ?? 'none';
       const landmarksHtml = c.sectors
-        .map((s) => `<span class="landmark-pill">S${s.index + 1} ${escapeHtml(s.landmark)}</span>`)
+        .map((s) => `<span class="tag-chip">S${s.index + 1} ${escapeHtml(s.landmark)}</span>`)
         .join('');
 
       return `
         <div class="circuit-postcard ${selected ? 'circuit-postcard--active' : ''}" data-select-circuit="${c.id}">
           <div class="circuit-art-wrap">
             <img src="${c.cardImage}" alt="${escapeHtml(c.name)}" />
-            <span class="circuit-city-tag">${c.city === 'Jakarta' ? '🌆 JAKARTA' : '🦈 SURABAYA'} · ${c.laps} LAP</span>
-            <span class="circuit-medal-tag">PB: ${bestMs ? formatRaceTime(bestMs) : '--:--.--'} · ${medalLabel(bestMedal)}</span>
+            <span class="circuit-city-tag">${c.city.toUpperCase()} · ${c.laps} LAP</span>
+            <span class="circuit-medal-tag">PB ${bestMs ? formatRaceTime(bestMs) : '--:--.--'} · ${medalLabel(bestMedal)}</span>
           </div>
           <div class="circuit-info">
             <h3 class="circuit-name">${escapeHtml(c.name)}</h3>
             <p class="circuit-tagline">${escapeHtml(c.tagline)}</p>
             <div class="medal-strip">
-              <div class="medal-chip">🥉 PERUNGGU<span>${formatRaceTime(c.medalTimesMs.bronze)}</span></div>
-              <div class="medal-chip">🥈 PERAK<span>${formatRaceTime(c.medalTimesMs.silver)}</span></div>
-              <div class="medal-chip">🥇 EMAS<span>${formatRaceTime(c.medalTimesMs.gold)}</span></div>
-              <div class="medal-chip" style="background:#fef08a;">⚡ GACOR<span>${formatRaceTime(c.medalTimesMs.gacor)}</span></div>
+              <div class="medal-chip">PERUNGGU<span>${formatRaceTime(c.medalTimesMs.bronze)}</span></div>
+              <div class="medal-chip">PERAK<span>${formatRaceTime(c.medalTimesMs.silver)}</span></div>
+              <div class="medal-chip">EMAS<span>${formatRaceTime(c.medalTimesMs.gold)}</span></div>
+              <div class="medal-chip medal-chip--gacor">GACOR<span>${formatRaceTime(c.medalTimesMs.gacor)}</span></div>
             </div>
             <div class="landmark-pills">${landmarksHtml}</div>
           </div>
@@ -338,7 +417,7 @@ export class MenuUI {
       const active = profile.selectedWeather === w.id;
       return `
         <button class="choice-pill ${active ? 'choice-pill--active' : ''}" data-select-weather="${w.id}" title="${escapeHtml(w.hint)}">
-          ${w.icon} ${w.label}
+          ${w.label}
         </button>
       `;
     }).join('');
@@ -362,10 +441,13 @@ export class MenuUI {
 
     this.modalContainer.innerHTML = `
       <div class="modal-backdrop">
-        <div class="paper-card modal-shell">
+        <div class="modal-shell">
           <div class="modal-header">
-            <h2 class="modal-title">🗺️ PILIH SIRKUIT &amp; CUACA</h2>
-            <button class="brum-btn brum-btn--sm" data-action="back-title">← MENU</button>
+            <div>
+              <h2 class="modal-title">Pilih Sirkuit &amp; Cuaca</h2>
+              <div class="modal-subtitle">Pilihan langsung aktif di latar 3D</div>
+            </div>
+            <button class="btn btn--ghost btn--sm" data-action="back-title">← Kembali</button>
           </div>
           <div class="modal-body">
             <div class="circuit-grid">${cardsHtml}</div>
@@ -379,20 +461,20 @@ export class MenuUI {
                 <span class="option-label">Bayangan PB Ghost</span>
                 <div class="pill-row">
                   <button class="choice-pill ${profile.settings.ghostOn ? 'choice-pill--active' : ''}" data-action="toggle-ghost">
-                    👻 Ghost PB: ${profile.settings.ghostOn ? 'AKTIF' : 'MATI'} ${hasGhost ? '(Tersimpan)' : '(Belum ada)'}
+                    Ghost PB: ${profile.settings.ghostOn ? 'AKTIF' : 'MATI'} ${hasGhost ? '(Tersimpan)' : '(Belum ada)'}
                   </button>
                 </div>
               </div>
             </div>
 
-            <div style="margin-top:12px;">
-              <span class="option-label">Kendaraan Cepat (${escapeHtml(selectedVeh.name)} · ${escapeHtml(selectedVeh.driverName)})</span>
+            <div style="margin-top:14px;">
+              <span class="option-label">Kendaraan (${escapeHtml(selectedVeh.name)} · ${escapeHtml(selectedVeh.driverName)})</span>
               <div class="quick-vehicle-strip">${quickVehiclesHtml}</div>
             </div>
           </div>
           <div class="modal-footer">
-            <button class="brum-btn brum-btn--gold" data-action="open-garage">🔧 BUKA GARASI (Rp ${profile.coins.toLocaleString('id-ID')})</button>
-            <button class="brum-btn brum-btn--primary brum-btn--lg" data-action="launch-race">🚀 GASPOL SEKARANG!</button>
+            <button class="btn btn--gold btn--sm" data-action="open-garage">Garasi (Rp ${profile.coins.toLocaleString('id-ID')})</button>
+            <button class="btn btn--primary btn--lg" data-action="launch-race">▶ MULAI BALAP</button>
           </div>
         </div>
       </div>
@@ -402,8 +484,8 @@ export class MenuUI {
       el.addEventListener('click', () => {
         const cid = el.dataset.selectCircuit as CircuitId;
         this.store.setSelectedCircuit(cid);
-        // Set default weather nicely when switching circuit
-        this.store.setSelectedWeather(getCircuit(cid).defaultWeather);
+        const p = this.store.getProfile();
+        this.cb.onPreviewChanged(cid, p.selectedVehicle, p.selectedWeather);
         this.cb.onPlayUiSfx('paper-popup');
         this.showCircuitPicker();
       });
@@ -411,7 +493,10 @@ export class MenuUI {
 
     this.modalContainer.querySelectorAll<HTMLElement>('[data-select-weather]').forEach((el) => {
       el.addEventListener('click', () => {
-        this.store.setSelectedWeather(el.dataset.selectWeather as WeatherId);
+        const wid = el.dataset.selectWeather as WeatherId;
+        this.store.setSelectedWeather(wid);
+        const p = this.store.getProfile();
+        this.cb.onPreviewChanged(p.selectedCircuit, p.selectedVehicle, wid);
         this.cb.onPlayUiSfx('paper-popup');
         this.showCircuitPicker();
       });
@@ -422,6 +507,8 @@ export class MenuUI {
         const vid = el.dataset.quickVehicle as VehicleId;
         if (this.store.isVehicleUnlocked(vid)) {
           this.store.setSelectedVehicle(vid);
+          const p = this.store.getProfile();
+          this.cb.onPreviewChanged(p.selectedCircuit, vid, p.selectedWeather);
           this.cb.onPlayUiSfx('paper-popup');
           this.showCircuitPicker();
         } else {
@@ -456,8 +543,8 @@ export class MenuUI {
   }
 
   public showGarage(tab: 'vehicles' | 'missions' | 'citywar' = this.garageTab): void {
-    this.detachParallax();
     this.activeModal = 'garage';
+    this.controlsOpen = false;
     this.garageTab = tab;
 
     const profile = this.store.getProfile();
@@ -474,11 +561,11 @@ export class MenuUI {
             const canAfford = profile.coins >= v.unlockCostCoins;
             let btnHtml = '';
             if (selected) {
-              btnHtml = `<button class="brum-btn brum-btn--emerald brum-btn--sm" disabled>✅ DIPILIH</button>`;
+              btnHtml = `<button class="btn btn--emerald btn--sm" disabled>✓ Dipilih</button>`;
             } else if (unlocked) {
-              btnHtml = `<button class="brum-btn brum-btn--cyan brum-btn--sm" data-pick-vehicle="${v.id}">PILIH KENDARAAN</button>`;
+              btnHtml = `<button class="btn btn--cyan btn--sm" data-pick-vehicle="${v.id}">Pilih Kendaraan</button>`;
             } else {
-              btnHtml = `<button class="brum-btn brum-btn--gold brum-btn--sm" data-unlock-vehicle="${v.id}" ${canAfford ? '' : 'disabled'}>🔓 BUKA · Rp ${v.unlockCostCoins.toLocaleString('id-ID')}</button>`;
+              btnHtml = `<button class="btn btn--gold btn--sm" data-unlock-vehicle="${v.id}" ${canAfford ? '' : 'disabled'}>Buka · Rp ${v.unlockCostCoins.toLocaleString('id-ID')}</button>`;
             }
 
             return `
@@ -488,7 +575,7 @@ export class MenuUI {
                   <div>
                     <h4 class="vehicle-card-title">${escapeHtml(v.name)}</h4>
                     <div class="vehicle-card-driver">${escapeHtml(v.driverName)}</div>
-                    <span class="vehicle-card-origin">${v.cityOrigin === 'jakarta' ? '🌆 Jakarta' : '🦈 Surabaya'}</span>
+                    <span class="vehicle-card-origin">${v.cityOrigin === 'jakarta' ? 'Jakarta' : 'Surabaya'}</span>
                   </div>
                 </div>
                 <div class="vehicle-quote">“${escapeHtml(v.bumperQuote)}”</div>
@@ -508,24 +595,24 @@ export class MenuUI {
     } else if (tab === 'missions') {
       const doneSet = new Set(profile.completedMissions);
       bodyHtml = `
-        <div style="margin-bottom:12px;font-weight:800;font-size:0.86rem;">
-          Selesaikan Misi Harian saat balapan untuk panen Koin Rp &amp; XP! (${doneSet.size}/${DAILY_MISSIONS.length} Selesai)
+        <div style="margin-bottom:12px;font-weight:700;font-size:0.82rem;color:var(--text-secondary);">
+          Selesaikan Misi Harian saat balapan untuk panen Koin Rp &amp; XP (${doneSet.size}/${DAILY_MISSIONS.length} selesai)
         </div>
         <div class="missions-grid">
           ${DAILY_MISSIONS.map((m) => {
             const done = doneSet.has(m.id);
             const circuitBadge = m.circuitFilter
-              ? `<span class="landmark-pill">${m.circuitFilter === 'jakarta-scbd' ? '🌆 Jakarta' : '🦈 Surabaya'}</span>`
-              : '<span class="landmark-pill">🏁 Semua Sirkuit</span>';
+              ? `<span class="tag-chip">${m.circuitFilter === 'jakarta-scbd' ? 'Jakarta' : 'Surabaya'}</span>`
+              : '<span class="tag-chip">Semua Sirkuit</span>';
             return `
               <div class="mission-card ${done ? 'mission-card--done' : ''}">
-                <div class="mission-icon">${done ? '✅' : m.icon}</div>
+                <div class="mission-icon">${done ? '✓' : m.icon}</div>
                 <div>
                   <h4 class="mission-title">${escapeHtml(m.title)}</h4>
                   <p class="mission-desc">${escapeHtml(m.description)}</p>
                   <div class="mission-rewards">
-                    <span class="landmark-pill" style="background:#fef08a;">+Rp ${m.rewardCoins}</span>
-                    <span class="landmark-pill" style="background:#bae6fd;">+${m.rewardXp} XP</span>
+                    <span class="tag-chip tag-chip--gold">+Rp ${m.rewardCoins}</span>
+                    <span class="tag-chip tag-chip--cyan">+${m.rewardXp} XP</span>
                     ${circuitBadge}
                   </div>
                 </div>
@@ -540,30 +627,30 @@ export class MenuUI {
       const sbyPct = 100 - jktPct;
       bodyHtml = `
         <div class="citywar-panel">
-          <div class="paper-card" style="padding:16px;box-shadow:var(--shadow-hard-sm);">
-            <div style="display:flex;justify-content:space-between;font-family:var(--font-display);font-size:1.18rem;margin-bottom:8px;">
-              <span style="color:var(--chili);">🌆 TIM JAKARTA: ${profile.cityWarScores.jakarta.toLocaleString('id-ID')} PTS</span>
-              <span style="color:var(--magenta);">TIM SURABAYA: ${profile.cityWarScores.surabaya.toLocaleString('id-ID')} PTS 🦈</span>
+          <div class="citywar-summary-card">
+            <div class="citywar-scores">
+              <span style="color:var(--gold-bright);">TIM JAKARTA · ${profile.cityWarScores.jakarta.toLocaleString('id-ID')} PTS (${jktPct}%)</span>
+              <span style="color:var(--cyan);">(${sbyPct}%) ${profile.cityWarScores.surabaya.toLocaleString('id-ID')} PTS · TIM SURABAYA</span>
             </div>
             <div class="citywar-big-bar">
               <div class="citywar-jkt" style="width:${jktPct}%"></div>
               <div class="citywar-sby" style="width:${sbyPct}%"></div>
             </div>
-            <p style="margin:10px 0 0;font-size:0.84rem;font-weight:700;color:var(--ink-soft);">
-              Setiap kali finis balapan &amp; menyelesaikan Misi Harian, poin Perang Kota langsung ditambahkan ke kota jagoanmu!
+            <p style="margin:10px 0 0;font-size:0.8rem;color:var(--text-secondary);">
+              Setiap finis balapan &amp; misi harian otomatis menambah poin Perang Kota untuk tim pilihanmu.
             </p>
           </div>
 
           <div class="team-picker-grid">
             <div class="team-card ${profile.teamCity === 'jakarta' ? 'team-card--active' : ''}" data-pick-team="jakarta">
-              <h3 style="margin:0 0 6px;font-family:var(--font-display);font-size:1.4rem;">🌆 TIM JAKARTA SCBD</h3>
-              <p style="margin:0;font-size:0.82rem;font-weight:700;">Anak Sudirman, Terobos Busway, Kopi Susu Gula Aren!</p>
-              <div style="margin-top:10px;font-weight:800;">${profile.teamCity === 'jakarta' ? '✅ TIM AKTIFMU' : 'Klik Gabung Tim Jakarta'}</div>
+              <h3 style="margin:0 0 6px;font-size:1.05rem;">TIM JAKARTA SCBD</h3>
+              <p style="margin:0;font-size:0.78rem;color:var(--text-secondary);">Jalur Sudirman, Busway, &amp; Kopi Susu Gula Aren.</p>
+              <div style="margin-top:10px;font-size:0.78rem;font-weight:800;color:var(--gold-bright);">${profile.teamCity === 'jakarta' ? '✓ Tim Aktif' : 'Gabung Tim Jakarta'}</div>
             </div>
             <div class="team-card ${profile.teamCity === 'surabaya' ? 'team-card--active' : ''}" data-pick-team="surabaya">
-              <h3 style="margin:0 0 6px;font-family:var(--font-display);font-size:1.4rem;">🦈 TIM SURABAYA TUNJUNGAN</h3>
-              <p style="margin:0;font-size:0.82rem;font-weight:700;">Wani Rek! Rawon Setan, Tabebuya, &amp; Bass Sound Horeg!</p>
-              <div style="margin-top:10px;font-weight:800;">${profile.teamCity === 'surabaya' ? '✅ TIM AKTIFMU' : 'Klik Gabung Tim Surabaya'}</div>
+              <h3 style="margin:0 0 6px;font-size:1.05rem;">TIM SURABAYA TUNJUNGAN</h3>
+              <p style="margin:0;font-size:0.78rem;color:var(--text-secondary);">Wani Rek! Rawon Setan, Tabebuya, &amp; Bass Sound Horeg.</p>
+              <div style="margin-top:10px;font-size:0.78rem;font-weight:800;color:var(--cyan);">${profile.teamCity === 'surabaya' ? '✓ Tim Aktif' : 'Gabung Tim Surabaya'}</div>
             </div>
           </div>
         </div>
@@ -572,33 +659,36 @@ export class MenuUI {
 
     this.modalContainer.innerHTML = `
       <div class="modal-backdrop">
-        <div class="paper-card modal-shell">
+        <div class="modal-shell">
           <div class="modal-header">
             <div>
-              <h2 class="modal-title">🔧 GARASI &amp; GAMIFIKASI</h2>
-              <div style="font-size:0.8rem;font-weight:800;margin-top:2px;">
-                ${rank.current.badge} Lv.${rank.current.level} ${escapeHtml(rank.current.title)} · ${profile.xp} XP ${rank.next ? `(Kurang ${rank.xpToNext} XP ke ${escapeHtml(rank.next.title)})` : '(MAX RANK!)'}
+              <h2 class="modal-title">Garasi &amp; Misi</h2>
+              <div class="modal-subtitle">
+                ${rank.current.badge} Lv.${rank.current.level} ${escapeHtml(rank.current.title)} · ${profile.xp} XP ${rank.next ? `(Kurang ${rank.xpToNext} XP ke ${escapeHtml(rank.next.title)})` : '(Max Rank)'}
               </div>
             </div>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="modal-header-right">
               <input class="handle-input" id="garage-handle-input" value="${escapeHtml(profile.handle)}" maxlength="18" aria-label="Nama Driver" />
-              <span class="paper-pill" style="background:#fff6df;">💰 Rp ${profile.coins.toLocaleString('id-ID')}</span>
-              <button class="brum-btn brum-btn--sm" data-action="back-title">← TUTUP</button>
+              <span class="glass-pill glass-pill--gold">Rp ${profile.coins.toLocaleString('id-ID')}</span>
+              <button class="btn btn--ghost btn--sm" data-action="back-title">✕ Tutup</button>
             </div>
           </div>
           <div class="modal-body">
             <div class="hub-tabs">
-              <button class="choice-pill ${tab === 'vehicles' ? 'choice-pill--active' : ''}" data-garage-tab="vehicles">🚗 GARASI (${profile.unlockedVehicles.length}/${VEHICLES.length})</button>
-              <button class="choice-pill ${tab === 'missions' ? 'choice-pill--active' : ''}" data-garage-tab="missions">🎯 MISI HARIAN (${profile.completedMissions.length}/${DAILY_MISSIONS.length})</button>
-              <button class="choice-pill ${tab === 'citywar' ? 'choice-pill--active' : ''}" data-garage-tab="citywar">⚔️ PERANG KOTA</button>
+              <button class="choice-pill ${tab === 'vehicles' ? 'choice-pill--active' : ''}" data-garage-tab="vehicles">Kendaraan (${profile.unlockedVehicles.length}/${VEHICLES.length})</button>
+              <button class="choice-pill ${tab === 'missions' ? 'choice-pill--active' : ''}" data-garage-tab="missions">Misi Harian (${profile.completedMissions.length}/${DAILY_MISSIONS.length})</button>
+              <button class="choice-pill ${tab === 'citywar' ? 'choice-pill--active' : ''}" data-garage-tab="citywar">Perang Kota</button>
             </div>
             ${bodyHtml}
           </div>
           <div class="modal-footer">
-            <span style="font-weight:800;font-size:0.84rem;">
-              Dipilih: <strong>${escapeHtml(VEHICLES_BY_ID[profile.selectedVehicle].name)}</strong> · ${profile.wins} Menang / ${profile.racesCompleted} Balapan
+            <span style="font-size:0.8rem;color:var(--text-secondary);">
+              Aktif: <strong style="color:var(--text-primary);">${escapeHtml(VEHICLES_BY_ID[profile.selectedVehicle].name)}</strong> · ${profile.wins} Menang / ${profile.racesCompleted} Balapan
             </span>
-            <button class="brum-btn brum-btn--primary" data-action="go-circuit">🏁 LANJUT PILIH SIRKUIT</button>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn--ghost btn--sm" data-action="open-roadmap">Roadmap Online</button>
+              <button class="btn btn--primary" data-action="launch-race">▶ MULAI BALAP</button>
+            </div>
           </div>
         </div>
       </div>
@@ -624,6 +714,8 @@ export class MenuUI {
       el.addEventListener('click', () => {
         const vid = el.dataset.pickVehicle as VehicleId;
         this.store.setSelectedVehicle(vid);
+        const p = this.store.getProfile();
+        this.cb.onPreviewChanged(p.selectedCircuit, vid, p.selectedWeather);
         this.cb.onPlayUiSfx('paper-popup');
         this.showGarage('vehicles');
       });
@@ -634,8 +726,10 @@ export class MenuUI {
         const vid = el.dataset.unlockVehicle as VehicleId;
         const res = this.store.unlockVehicle(vid);
         if (res.ok) {
+          const p = this.store.getProfile();
+          this.cb.onPreviewChanged(p.selectedCircuit, vid, p.selectedWeather);
           this.cb.onPlayUiSfx('drift-stage-3');
-          this.showToast(`🎉 ${VEHICLES_BY_ID[vid].name} resmi dibuka & dipilih!`);
+          this.showToast(`${VEHICLES_BY_ID[vid].name} resmi dibuka & dipilih!`);
           this.showGarage('vehicles');
         } else {
           this.cb.onPlayUiSfx('bump');
@@ -649,7 +743,7 @@ export class MenuUI {
         const city = el.dataset.pickTeam as CityId;
         this.store.setTeamCity(city);
         this.cb.onPlayUiSfx('paper-popup');
-        this.showToast(`Sekarang membela Tim ${city === 'jakarta' ? 'Jakarta SCBD' : 'Surabaya Tunjungan'}!`);
+        this.showToast(`Membela Tim ${city === 'jakarta' ? 'Jakarta SCBD' : 'Surabaya Tunjungan'}`);
         this.showGarage('citywar');
       });
     });
@@ -658,15 +752,20 @@ export class MenuUI {
       this.cb.onPlayUiSfx('paper-popup');
       this.showTitle();
     });
-    this.bindAction('go-circuit', () => {
+    this.bindAction('open-roadmap', () => {
       this.cb.onPlayUiSfx('paper-popup');
-      this.showCircuitPicker();
+      this.showMultiplayerRoadmap();
+    });
+    this.bindAction('launch-race', () => {
+      const p = this.store.getProfile();
+      this.cb.onPlayUiSfx('drift-stage-3');
+      this.cb.onStartRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
     });
   }
 
   public showLeaderboard(circuitId: CircuitId = this.lbCircuit): void {
-    this.detachParallax();
     this.activeModal = 'leaderboard';
+    this.controlsOpen = false;
     this.lbCircuit = circuitId;
 
     const profile = this.store.getProfile();
@@ -679,10 +778,10 @@ export class MenuUI {
         return `
           <tr class="lb-row ${entry.isPlayer ? 'lb-row--player' : ''}">
             <td>#${idx + 1}</td>
-            <td>${escapeHtml(entry.handle)} ${entry.isPlayer ? '⭐' : ''}</td>
-            <td>${escapeHtml(veh?.shortName ?? entry.vehicleId)}</td>
-            <td style="font-family:var(--font-display);font-size:1.02rem;">${formatRaceTime(entry.lapMs)}</td>
-            <td><span class="landmark-pill" style="background:${entry.medal === 'gacor' ? '#fef08a' : '#fff6df'};">${medalLabel(entry.medal)}</span></td>
+            <td>${escapeHtml(entry.handle)} ${entry.isPlayer ? '★' : ''}</td>
+            <td style="color:var(--text-secondary);">${escapeHtml(veh?.shortName ?? entry.vehicleId)}</td>
+            <td style="font-family:var(--font-mono);font-weight:800;">${formatRaceTime(entry.lapMs)}</td>
+            <td><span class="tag-chip ${entry.medal === 'gacor' ? 'tag-chip--gold' : ''}">${medalLabel(entry.medal)}</span></td>
           </tr>
         `;
       })
@@ -690,21 +789,24 @@ export class MenuUI {
 
     this.modalContainer.innerHTML = `
       <div class="modal-backdrop">
-        <div class="paper-card modal-shell modal-shell--narrow">
+        <div class="modal-shell modal-shell--narrow">
           <div class="modal-header modal-header--cyan">
-            <h2 class="modal-title">🏆 PAPAN PERINGKAT LOKAL</h2>
-            <button class="brum-btn brum-btn--sm" data-action="back-title">← TUTUP</button>
+            <div>
+              <h2 class="modal-title">Papan Peringkat Lokal</h2>
+              <div class="modal-subtitle">PB Ghost otomatis tersimpan saat cetak rekor baru</div>
+            </div>
+            <button class="btn btn--ghost btn--sm" data-action="back-title">✕ Tutup</button>
           </div>
           <div class="modal-body">
             <div class="hub-tabs">
-              <button class="choice-pill ${circuitId === 'jakarta-scbd' ? 'choice-pill--active' : ''}" data-lb-circuit="jakarta-scbd">🌆 Jakarta SCBD</button>
-              <button class="choice-pill ${circuitId === 'surabaya-tunjungan' ? 'choice-pill--active' : ''}" data-lb-circuit="surabaya-tunjungan">🦈 Surabaya Tunjungan</button>
+              <button class="choice-pill ${circuitId === 'jakarta-scbd' ? 'choice-pill--active' : ''}" data-lb-circuit="jakarta-scbd">Jakarta SCBD</button>
+              <button class="choice-pill ${circuitId === 'surabaya-tunjungan' ? 'choice-pill--active' : ''}" data-lb-circuit="surabaya-tunjungan">Surabaya Tunjungan</button>
             </div>
             <div class="medal-strip" style="margin-bottom:14px;">
-              <div class="medal-chip">🥉 PERUNGGU<span>${formatRaceTime(circuit.medalTimesMs.bronze)}</span></div>
-              <div class="medal-chip">🥈 PERAK<span>${formatRaceTime(circuit.medalTimesMs.silver)}</span></div>
-              <div class="medal-chip">🥇 EMAS<span>${formatRaceTime(circuit.medalTimesMs.gold)}</span></div>
-              <div class="medal-chip" style="background:#fef08a;">⚡ GACOR<span>${formatRaceTime(circuit.medalTimesMs.gacor)}</span></div>
+              <div class="medal-chip">PERUNGGU<span>${formatRaceTime(circuit.medalTimesMs.bronze)}</span></div>
+              <div class="medal-chip">PERAK<span>${formatRaceTime(circuit.medalTimesMs.silver)}</span></div>
+              <div class="medal-chip">EMAS<span>${formatRaceTime(circuit.medalTimesMs.gold)}</span></div>
+              <div class="medal-chip medal-chip--gacor">GACOR<span>${formatRaceTime(circuit.medalTimesMs.gacor)}</span></div>
             </div>
             <table class="lb-table">
               <thead>
@@ -720,8 +822,8 @@ export class MenuUI {
             </table>
           </div>
           <div class="modal-footer">
-            <span style="font-size:0.8rem;font-weight:700;">PB Ghost tersimpan otomatis saat kamu cetak rekor baru!</span>
-            <button class="brum-btn brum-btn--primary brum-btn--sm" data-action="race-this">🏁 KEJAR REKOR INI!</button>
+            <button class="btn btn--ghost btn--sm" data-action="open-roadmap">Roadmap Online</button>
+            <button class="btn btn--primary btn--sm" data-action="race-this">▶ BALAP DI SIRKUIT INI</button>
           </div>
         </div>
       </div>
@@ -738,50 +840,58 @@ export class MenuUI {
       this.cb.onPlayUiSfx('paper-popup');
       this.showTitle();
     });
+    this.bindAction('open-roadmap', () => {
+      this.cb.onPlayUiSfx('paper-popup');
+      this.showMultiplayerRoadmap();
+    });
     this.bindAction('race-this', () => {
       this.store.setSelectedCircuit(circuitId);
-      this.cb.onPlayUiSfx('paper-popup');
-      this.showCircuitPicker();
+      const p = this.store.getProfile();
+      this.cb.onPlayUiSfx('drift-stage-3');
+      this.cb.onStartRace(circuitId, p.selectedVehicle, p.selectedWeather);
     });
   }
 
   public showMultiplayerRoadmap(): void {
-    this.detachParallax();
     this.activeModal = 'roadmap';
+    this.controlsOpen = false;
 
     this.modalContainer.innerHTML = `
       <div class="modal-backdrop">
-        <div class="paper-card modal-shell modal-shell--narrow">
-          <div class="modal-header modal-header--chili">
-            <h2 class="modal-title">🌐 ROADMAP MULTIPLAYER (FASE 2)</h2>
-            <button class="brum-btn brum-btn--sm" data-action="back-title">← TUTUP</button>
+        <div class="modal-shell modal-shell--narrow">
+          <div class="modal-header modal-header--coral">
+            <div>
+              <h2 class="modal-title">Brum Online · Roadmap Fase 2</h2>
+              <div class="modal-subtitle">Cloudflare Workers + Durable Objects + D1 + R2</div>
+            </div>
+            <button class="btn btn--ghost btn--sm" data-action="back-title">✕ Tutup</button>
           </div>
           <div class="modal-body">
-            <p style="margin:0 0 14px;font-weight:700;font-size:0.9rem;line-height:1.45;">
-              Backend Cloudflare Workers + Durable Objects + D1 + R2 untuk <strong>Brum Online</strong> sudah siap pondasinya di <code>apps/worker</code> dan berbagi 100% fisika spline &amp; protokol biner 32-byte dari <code>@brum/shared</code>!
+            <p style="margin:0 0 14px;font-size:0.84rem;line-height:1.5;color:var(--text-secondary);">
+              Pondasi backend multiplayer di <code>apps/worker</code> berbagi fisika spline &amp; protokol biner 32-byte dari <code>@brum/shared</code>.
             </p>
             <div class="roadmap-grid">
               <div class="roadmap-card">
-                <h4>🏎️ 8-Player Custom Room</h4>
-                <p>Buat kode room 6-huruf bareng teman via <code>RaceRoomDO</code> dengan WebSocket Hibernation (nol biaya saat lobby idle!).</p>
+                <h4>8-Player Custom Room</h4>
+                <p>Kode room 6-huruf via <code>RaceRoomDO</code> dengan WebSocket Hibernation tanpa biaya saat lobby idle.</p>
               </div>
               <div class="roadmap-card">
-                <h4>⚡ 20 Hz Binary Sync</h4>
-                <p>Paket biner super-ringan 32-byte per kendaraan + validasi delta spline anti-cheat server-side tanpa WASM berat.</p>
+                <h4>20 Hz Binary Sync</h4>
+                <p>Paket biner 32-byte per kendaraan dengan validasi delta spline anti-cheat server-side.</p>
               </div>
               <div class="roadmap-card">
-                <h4>🌏 SEA Matchmaker Shards</h4>
-                <p>Antrean regional <code>MatchmakerDO</code> per sirkuit (Jakarta &amp; Surabaya) untuk ping rendah se-Nusantara.</p>
+                <h4>SEA Matchmaker Shards</h4>
+                <p>Antrean regional <code>MatchmakerDO</code> per sirkuit Jakarta &amp; Surabaya untuk latensi rendah.</p>
               </div>
               <div class="roadmap-card">
-                <h4>☁️ D1 Global &amp; R2 Ghost</h4>
-                <p>Leaderboard global berbasis Cloudflare D1 SQLite + unduh &amp; lawan hantu PB juara dunia langsung dari R2 Storage!</p>
+                <h4>D1 Global &amp; R2 Ghost</h4>
+                <p>Peringkat global berbasis D1 SQLite plus unduh bayangan PB pembalap dunia dari R2.</p>
               </div>
             </div>
           </div>
           <div class="modal-footer">
-            <span style="font-size:0.8rem;font-weight:800;">Saat ini: Mode Solo 8-Pembalap + PB Ghost Lokal 100% Aktif!</span>
-            <button class="brum-btn brum-btn--gold brum-btn--sm" data-action="back-title">SIAP, BALAP DULU!</button>
+            <span style="font-size:0.78rem;color:var(--text-secondary);">Mode Solo 8-Pembalap + PB Ghost Lokal aktif penuh.</span>
+            <button class="btn btn--gold btn--sm" data-action="back-title">Kembali ke Menu</button>
           </div>
         </div>
       </div>
@@ -794,8 +904,8 @@ export class MenuUI {
   }
 
   public showPause(): void {
-    this.detachParallax();
     this.activeModal = 'pause';
+    this.controlsOpen = false;
     const settings = this.store.getProfile().settings;
 
     const qualityBtns = QUALITY_OPTIONS.map(
@@ -805,18 +915,21 @@ export class MenuUI {
 
     this.modalContainer.innerHTML = `
       <div class="modal-backdrop">
-        <div class="paper-card modal-shell">
+        <div class="modal-shell">
           <div class="modal-header">
-            <h2 class="modal-title">⏸️ JEDA BALAPAN</h2>
-            <button class="brum-btn brum-btn--emerald brum-btn--sm" data-action="resume">▶ LANJUT [ESC]</button>
+            <div>
+              <h2 class="modal-title">Jeda Balapan</h2>
+              <div class="modal-subtitle">Tekan ESC untuk langsung lanjut</div>
+            </div>
+            <button class="btn btn--emerald btn--sm" data-action="resume">▶ Lanjut [ESC]</button>
           </div>
           <div class="modal-body">
             <div class="pause-grid">
               <div>
-                <div class="option-label" style="margin-bottom:8px;">Kontrol Arcade Brum</div>
+                <div class="option-label" style="margin-bottom:8px;">Kontrol Balapan</div>
                 <div class="controls-list">
                   <div class="control-row"><span>Gas / Rem / Setir</span><span class="kbd">W A S D / Panah</span></div>
-                  <div class="control-row"><span>Hop · Tahan = CTR Drift · Udara = Flip</span><span class="kbd">SPACE</span></div>
+                  <div class="control-row"><span>Hop · Tahan = Drift · Udara = Flip</span><span class="kbd">SPACE</span></div>
                   <div class="control-row"><span>360° Flat-Spin Takedown</span><span class="kbd">2× SPACE</span></div>
                   <div class="control-row"><span>Drift Boost · Nitro · 2× = Shockwave</span><span class="kbd">SHIFT</span></div>
                   <div class="control-row"><span>Pakai Item (S+E = Lempar Belakang)</span><span class="kbd">E / ENTER</span></div>
@@ -832,33 +945,33 @@ export class MenuUI {
                 </div>
 
                 <div class="toggle-row">
-                  <span>🚀 Auto-Gas (Cocok santai / mobile)</span>
+                  <span>Auto-Gas (Santai / Mobile)</span>
                   <button class="choice-pill ${settings.autoAccel ? 'choice-pill--active' : ''}" data-toggle-setting="autoAccel">${settings.autoAccel ? 'ON' : 'OFF'}</button>
                 </div>
                 <div class="toggle-row">
-                  <span>🎵 Musik Arcade Groove</span>
+                  <span>Musik Balapan</span>
                   <button class="choice-pill ${settings.musicOn ? 'choice-pill--active' : ''}" data-toggle-setting="musicOn">${settings.musicOn ? 'ON' : 'OFF'}</button>
                 </div>
                 <div class="toggle-row">
-                  <span>🔊 Efek Suara &amp; Mesin</span>
+                  <span>Efek Suara &amp; Mesin</span>
                   <button class="choice-pill ${settings.sfxOn ? 'choice-pill--active' : ''}" data-toggle-setting="sfxOn">${settings.sfxOn ? 'ON' : 'OFF'}</button>
                 </div>
                 <div class="toggle-row">
-                  <span>👻 Tampilkan PB Ghost</span>
+                  <span>Bayangan PB Ghost</span>
                   <button class="choice-pill ${settings.ghostOn ? 'choice-pill--active' : ''}" data-toggle-setting="ghostOn">${settings.ghostOn ? 'ON' : 'OFF'}</button>
                 </div>
                 <div class="toggle-row">
-                  <span>📱 Tombol Layar Sentuh</span>
+                  <span>Tombol Layar Sentuh</span>
                   <button class="choice-pill ${this.forceTouchOverlay ? 'choice-pill--active' : ''}" data-action="toggle-touch">${this.forceTouchOverlay ? 'TAMPIL' : 'AUTO'}</button>
                 </div>
               </div>
             </div>
           </div>
           <div class="modal-footer">
-            <button class="brum-btn brum-btn--dark brum-btn--sm" data-action="to-menu">🏠 MENU UTAMA</button>
+            <button class="btn btn--ghost btn--sm" data-action="to-menu">← Menu Utama</button>
             <div style="display:flex;gap:10px;">
-              <button class="brum-btn brum-btn--gold" data-action="restart">🔄 ULANGI BALAPAN</button>
-              <button class="brum-btn brum-btn--primary" data-action="resume">▶ GASPOL LAGI</button>
+              <button class="btn btn--gold" data-action="restart">↻ Ulangi</button>
+              <button class="btn btn--primary" data-action="resume">▶ Lanjut Balap</button>
             </div>
           </div>
         </div>
@@ -908,13 +1021,13 @@ export class MenuUI {
   }
 
   public showResults(state: RaceRuntimeState, outcome: RecordedRaceOutcome): void {
-    this.detachParallax();
     this.activeModal = 'results';
+    this.controlsOpen = false;
     this.lastResults = { state, outcome };
 
     const player = state.racers[state.playerIndex] ?? state.racers[0]!;
     const rewards = outcome.rewards;
-    const starsStr = '⭐'.repeat(rewards.stars) + '☆'.repeat(5 - rewards.stars);
+    const starsStr = '★'.repeat(rewards.stars) + '☆'.repeat(5 - rewards.stars);
     const bestLapMs =
       player.lapTimesMs.length > 0 ? Math.min(...player.lapTimesMs) : player.finishTimeMs;
 
@@ -924,8 +1037,8 @@ export class MenuUI {
           <div class="breakdown-row">
             <span>${escapeHtml(b.label)}</span>
             <span>
-              ${b.coins > 0 ? `<strong style="color:#d97706;">+Rp ${b.coins}</strong>` : ''}
-              ${b.xp > 0 ? `<strong style="color:#0284c7;margin-left:8px;">+${b.xp} XP</strong>` : ''}
+              ${b.coins > 0 ? `<strong style="color:var(--gold-bright);">+Rp ${b.coins}</strong>` : ''}
+              ${b.xp > 0 ? `<strong style="color:var(--cyan);margin-left:8px;">+${b.xp} XP</strong>` : ''}
             </span>
           </div>
         `,
@@ -938,40 +1051,43 @@ export class MenuUI {
         const v = VEHICLES_BY_ID[r.vehicleId];
         return `
           <div class="standing-row ${r.isPlayer ? 'standing-row--player' : ''}">
-            <span><strong>#${r.rank}</strong> ${escapeHtml(r.isPlayer ? this.store.getProfile().handle : r.name)} <small>(${escapeHtml(v?.shortName ?? r.vehicleId)})</small></span>
-            <span>${r.finished ? formatRaceTime(r.finishTimeMs) : `${Math.round(r.maxSpeedKmh)} km/h`}</span>
+            <span><strong style="color:var(--gold);margin-right:6px;">#${r.rank}</strong> ${escapeHtml(r.isPlayer ? this.store.getProfile().handle : r.name)} <small style="color:var(--text-muted);">(${escapeHtml(v?.shortName ?? r.vehicleId)})</small></span>
+            <span style="font-family:var(--font-mono);">${r.finished ? formatRaceTime(r.finishTimeMs) : `${Math.round(r.maxSpeedKmh)} km/h`}</span>
           </div>
         `;
       })
       .join('');
 
     const rankUpHtml = rewards.rankUp
-      ? `<div class="rankup-banner">🎉 NAIK PANGKAT! ${rewards.rankUp.from.badge} ${escapeHtml(rewards.rankUp.from.title)} → ${rewards.rankUp.to.badge} ${escapeHtml(rewards.rankUp.to.title)}!!</div>`
+      ? `<div class="rankup-banner">NAIK PANGKAT · ${rewards.rankUp.from.badge} ${escapeHtml(rewards.rankUp.from.title)} → ${rewards.rankUp.to.badge} ${escapeHtml(rewards.rankUp.to.title)}</div>`
       : '';
 
     this.modalContainer.innerHTML = `
       <div class="modal-backdrop">
-        <div class="paper-card modal-shell">
-          <div class="modal-header modal-header--chili">
-            <h2 class="modal-title">🏆 HASIL BALAPAN — ${escapeHtml(state.circuit.name)}</h2>
-            <span class="paper-pill">💰 Total Rp ${this.store.getProfile().coins.toLocaleString('id-ID')}</span>
+        <div class="modal-shell">
+          <div class="modal-header modal-header--coral">
+            <div>
+              <h2 class="modal-title">Hasil Balapan · ${escapeHtml(state.circuit.name)}</h2>
+              <div class="modal-subtitle">${escapeHtml(CIRCUIT_LOCATION_SUBTITLES[state.circuit.id])}</div>
+            </div>
+            <span class="glass-pill glass-pill--gold">Rp ${this.store.getProfile().coins.toLocaleString('id-ID')}</span>
           </div>
           <div class="modal-body">
             ${rankUpHtml}
 
             <div class="podium-hero">
               <div>
-                <div class="podium-rank">${player.rank === 1 ? 'JUARA #1!!' : `POSISI #${player.rank} / ${state.racers.length}`}</div>
-                <div style="margin-top:6px;display:flex;gap:7px;flex-wrap:wrap;">
-                  <span class="paper-pill" style="background:#fff6df;">🏅 Medali: ${medalLabel(rewards.medal)}</span>
-                  ${outcome.isNewPb ? '<span class="paper-pill" style="background:#bbf7d0;">🔥 REKOR BARU (PB)!</span>' : ''}
-                  ${outcome.ghostSaved ? '<span class="paper-pill" style="background:#bae6fd;">👻 PB Ghost Tersimpan</span>' : ''}
-                  <span class="paper-pill" style="background:#fde68a;">⚔️ +${rewards.cityWarPoints.points} Poin Tim ${outcome.teamCityCredited === 'jakarta' ? 'Jakarta' : 'Surabaya'}</span>
+                <div class="podium-rank">${player.rank === 1 ? 'JUARA #1' : `POSISI #${player.rank} / ${state.racers.length}`}</div>
+                <div class="podium-badges">
+                  <span class="glass-pill glass-pill--gold">Medali: ${medalLabel(rewards.medal)}</span>
+                  ${outcome.isNewPb ? '<span class="glass-pill glass-pill--emerald">REKOR BARU (PB)</span>' : ''}
+                  ${outcome.ghostSaved ? '<span class="glass-pill glass-pill--cyan">PB Ghost Tersimpan</span>' : ''}
+                  <span class="glass-pill">+${rewards.cityWarPoints.points} Poin Tim ${outcome.teamCityCredited === 'jakarta' ? 'Jakarta' : 'Surabaya'}</span>
                 </div>
               </div>
               <div style="text-align:right;">
-                <div class="podium-stars" title="Rating Ojol">${starsStr}</div>
-                <div style="font-size:0.78rem;font-weight:800;">RATING OJOL ${rewards.stars}.0 / 5.0</div>
+                <div class="podium-stars" style="color:var(--gold);" title="Rating Balap">${starsStr}</div>
+                <div style="font-size:0.74rem;font-weight:700;color:var(--text-secondary);">RATING ${rewards.stars}.0 / 5.0</div>
               </div>
             </div>
 
@@ -997,11 +1113,11 @@ export class MenuUI {
           </div>
           <div class="modal-footer">
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="brum-btn brum-btn--dark brum-btn--sm" data-action="to-menu">🏠 MENU</button>
-              <button class="brum-btn brum-btn--gold brum-btn--sm" data-action="open-garage">🔧 GARASI</button>
-              <button class="brum-btn brum-btn--cyan brum-btn--sm" data-action="change-circuit">🗺️ GANTI SIRKUIT</button>
+              <button class="btn btn--ghost btn--sm" data-action="to-menu">← Menu</button>
+              <button class="btn btn--gold btn--sm" data-action="open-garage">Garasi</button>
+              <button class="btn btn--cyan btn--sm" data-action="change-circuit">Ganti Sirkuit</button>
             </div>
-            <button class="brum-btn brum-btn--primary brum-btn--lg" data-action="race-again">🔄 BALAP LAGI!</button>
+            <button class="btn btn--primary btn--lg" data-action="race-again">↻ BALAP LAGI</button>
           </div>
         </div>
       </div>
@@ -1032,11 +1148,70 @@ export class MenuUI {
   }
 
   public dispose(): void {
-    this.detachParallax();
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    if (this.loadingFadeTimer !== null) window.clearTimeout(this.loadingFadeTimer);
+    if (this.menuExitTimer !== null) window.clearTimeout(this.menuExitTimer);
   }
 
   private bindTitleEvents(): void {
+    // 1-Click Instant Start
+    this.bindAction('start-race', () => {
+      const p = this.store.getProfile();
+      this.cb.onPlayUiSfx('drift-stage-3');
+      this.cb.onStartRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
+    });
+
+    // Live Circuit Switcher
+    this.modalContainer.querySelectorAll<HTMLElement>('[data-live-circuit]').forEach((el) => {
+      el.addEventListener('click', () => {
+        el.blur();
+        const cid = el.dataset.liveCircuit as CircuitId;
+        const p = this.store.getProfile();
+        if (p.selectedCircuit === cid) return;
+        this.store.setSelectedCircuit(cid);
+        const updated = this.store.getProfile();
+        this.cb.onPlayUiSfx('paper-popup');
+        this.cb.onPreviewChanged(cid, updated.selectedVehicle, updated.selectedWeather);
+        this.showTitle();
+      });
+    });
+
+    // Live Weather Switcher
+    this.modalContainer.querySelectorAll<HTMLElement>('[data-live-weather]').forEach((el) => {
+      el.addEventListener('click', () => {
+        el.blur();
+        const wid = el.dataset.liveWeather as WeatherId;
+        const p = this.store.getProfile();
+        if (p.selectedWeather === wid) return;
+        this.store.setSelectedWeather(wid);
+        const updated = this.store.getProfile();
+        this.cb.onPlayUiSfx('paper-popup');
+        this.cb.onPreviewChanged(updated.selectedCircuit, updated.selectedVehicle, wid);
+        this.showTitle();
+      });
+    });
+
+    // Live Vehicle Carousel (cycles unlocked vehicles live on the 3D road!)
+    this.modalContainer.querySelectorAll<HTMLElement>('[data-cycle-vehicle]').forEach((el) => {
+      el.addEventListener('click', () => {
+        el.blur();
+        const delta = Number(el.dataset.cycleVehicle) || 1;
+        const p = this.store.getProfile();
+        const unlockedOrder = VEHICLES.filter((v) => this.store.isVehicleUnlocked(v.id)).map((v) => v.id);
+        if (unlockedOrder.length <= 1) {
+          this.showToast('Buka lebih banyak kendaraan di Garasi!');
+          return;
+        }
+        const curIdx = Math.max(0, unlockedOrder.indexOf(p.selectedVehicle));
+        const nextIdx = (curIdx + delta + unlockedOrder.length) % unlockedOrder.length;
+        const nextVehicle = unlockedOrder[nextIdx]!;
+        this.store.setSelectedVehicle(nextVehicle);
+        this.cb.onPlayUiSfx('paper-popup');
+        this.cb.onPreviewChanged(p.selectedCircuit, nextVehicle, p.selectedWeather);
+        this.showTitle();
+      });
+    });
+
     this.bindAction('open-circuit', () => {
       this.cb.onPlayUiSfx('paper-popup');
       this.showCircuitPicker();
@@ -1049,9 +1224,10 @@ export class MenuUI {
       this.cb.onPlayUiSfx('paper-popup');
       this.showLeaderboard(this.store.getProfile().selectedCircuit);
     });
-    this.bindAction('open-roadmap', () => {
+    this.bindAction('toggle-controls', () => {
+      this.controlsOpen = !this.controlsOpen;
       this.cb.onPlayUiSfx('paper-popup');
-      this.showMultiplayerRoadmap();
+      this.showTitle();
     });
     this.bindAction('honk', () => {
       this.cb.onPlayUiSfx('basuri-horn');
@@ -1076,13 +1252,6 @@ export class MenuUI {
     els.forEach((el) => el.addEventListener('click', handler));
   }
 
-  private detachParallax(): void {
-    if (this.parallaxHandler) {
-      window.removeEventListener('pointermove', this.parallaxHandler);
-      this.parallaxHandler = null;
-    }
-  }
-
   private buildTouchControls(): void {
     this.touchEl.innerHTML = `
       <div class="touch-left-pad">
@@ -1090,10 +1259,10 @@ export class MenuUI {
         <button class="touch-btn touch-btn--steer" data-touch="right" aria-label="Belok Kanan">▶</button>
       </div>
       <div class="touch-right-pad">
-        <button class="touch-btn touch-btn--item" data-touch="item" aria-label="Item">🎁<small style="font-size:0.65rem;">ITEM</small></button>
-        <button class="touch-btn" data-touch="horn" aria-label="Klakson Basuri">📯<small style="font-size:0.65rem;">HORN</small></button>
-        <button class="touch-btn touch-btn--drift" data-touch="drift" aria-label="Hop / Drift">🔥<small style="font-size:0.65rem;">DRIFT</small></button>
-        <button class="touch-btn touch-btn--nitro" data-touch="nitro" aria-label="Nitro / Boost">⚡<small style="font-size:0.65rem;">NITRO</small></button>
+        <button class="touch-btn touch-btn--item" data-touch="item" aria-label="Item">🎁<small style="font-size:0.6rem;opacity:0.85;">ITEM</small></button>
+        <button class="touch-btn" data-touch="horn" aria-label="Klakson Basuri">📯<small style="font-size:0.6rem;opacity:0.85;">HORN</small></button>
+        <button class="touch-btn touch-btn--drift" data-touch="drift" aria-label="Hop / Drift">🔥<small style="font-size:0.6rem;opacity:0.85;">DRIFT</small></button>
+        <button class="touch-btn touch-btn--nitro" data-touch="nitro" aria-label="Nitro / Boost">⚡<small style="font-size:0.6rem;opacity:0.85;">NITRO</small></button>
       </div>
     `;
 

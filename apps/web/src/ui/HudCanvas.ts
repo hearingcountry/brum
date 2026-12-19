@@ -32,25 +32,41 @@ interface MinimapCache {
   startTangent: { x: number; z: number };
 }
 
-const INK = '#08363c';
-const CREAM = '#fff6df';
-const CREAM_DARK = '#f5e6c3';
-const GOLD = '#ffc632';
-const CHILI = '#f2542d';
-const CYAN = '#00e5ff';
-const PURPLE = '#a855f7';
-const EMERALD = '#16a34a';
-const MAGENTA = '#ec4899';
+// Sleek Motorsport Telemetry Palette
+const GLASS_BG = 'rgba(10, 14, 24, 0.72)';
+const GLASS_SOFT = 'rgba(10, 14, 24, 0.46)';
+const BORDER_LIGHT = 'rgba(255, 255, 255, 0.14)';
+const BORDER_DIM = 'rgba(255, 255, 255, 0.08)';
+const TEXT_WHITE = '#F8FAFC';
+const TEXT_MUTED = 'rgba(203, 213, 225, 0.72)';
+const TEXT_SUBTLE = 'rgba(203, 213, 225, 0.48)';
+const GOLD = '#F5B82E';
+const GOLD_BRIGHT = '#FFD363';
+const CORAL = '#F04E2A';
+const CYAN = '#22D3EE';
+const MAGENTA = '#E879F9';
+const PURPLE = '#A855F7';
+const EMERALD = '#22C55E';
 
-const FONT_DISPLAY = '"Lilita One", "Impact", "Arial Black", sans-serif';
-const FONT_BODY = '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+const FONT_SANS = '"Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+const FONT_MONO = 'ui-monospace, "SFMono-Regular", "Cascadia Code", Consolas, monospace';
 
 const CAMERA_LABELS: Record<CameraMode, string> = {
   chase: '[C] CHASE',
   far: '[C] FAR',
   bumper: '[C] BUMPER',
-  cinematic: '[V] CINEMATIC',
+  cinematic: '[V] CINEMA',
 };
+
+const CONTROL_HINTS: Array<{ key: string; label: string }> = [
+  { key: 'W/↑', label: 'Gas' },
+  { key: 'S/↓', label: 'Rem' },
+  { key: 'A/D', label: 'Belok' },
+  { key: 'SPACE', label: 'Drift / Hop' },
+  { key: 'SHIFT', label: 'Nitro' },
+  { key: 'E', label: 'Item' },
+  { key: 'C', label: 'Kamera' },
+];
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -69,8 +85,11 @@ export class HudCanvas {
   private minimapCache: MinimapCache | null = null;
   private elapsedSec = 0;
   private smoothedSpeedKmh = 0;
+  private smoothedRpm01 = 0.14;
   private goBannerTimer = 0;
   private prevPhase: RaceRuntimeState['phase'] | null = null;
+  private lastCountdownSec = 0;
+  private countdownPopAge = 0;
   private pauseHitRect = { x: 0, y: 0, w: 0, h: 0 };
 
   constructor(canvas: HTMLCanvasElement) {
@@ -81,7 +100,6 @@ export class HudCanvas {
     }
     this.ctx = ctx;
 
-    // Preload 4x2 driver portrait sheet for crisp zero-DOM rival overtake toasts
     const img = new Image();
     img.src = '/assets/art/drivers-sheet.jpg';
     img.onload = () => {
@@ -105,6 +123,9 @@ export class HudCanvas {
     this.ctx.clearRect(0, 0, this.width, this.height);
     this.prevPhase = null;
     this.goBannerTimer = 0;
+    this.lastCountdownSec = 0;
+    this.countdownPopAge = 0;
+    this.pauseHitRect = { x: 0, y: 0, w: 0, h: 0 };
   }
 
   public hitTestPause(clientX: number, clientY: number): boolean {
@@ -118,9 +139,8 @@ export class HudCanvas {
   public render(state: RaceRuntimeState, dt: number, meta: HudRenderContext): void {
     this.elapsedSec += dt;
 
-    // Track countdown -> racing transition for the 1.2s GASPOL!! splash
     if (this.prevPhase === 'countdown' && state.phase === 'racing') {
-      this.goBannerTimer = 1.25;
+      this.goBannerTimer = 1.15;
     }
     this.prevPhase = state.phase;
     if (this.goBannerTimer > 0) {
@@ -131,7 +151,22 @@ export class HudCanvas {
     if (!player) return;
 
     const rawKmh = Math.abs(player.speedMs) * 3.6;
-    this.smoothedSpeedKmh += (rawKmh - this.smoothedSpeedKmh) * Math.min(1, dt * 14);
+    this.smoothedSpeedKmh += (rawKmh - this.smoothedSpeedKmh) * Math.min(1, dt * 15);
+
+    const targetRpm = this.resolveRpm01(player, state.phase);
+    this.smoothedRpm01 += (targetRpm - this.smoothedRpm01) * Math.min(1, dt * 14);
+
+    if (state.phase === 'countdown') {
+      const sec = clamp(Math.ceil(state.countdownMs / 900), 1, 3);
+      if (sec !== this.lastCountdownSec) {
+        this.lastCountdownSec = sec;
+        this.countdownPopAge = 0;
+      } else {
+        this.countdownPopAge += dt;
+      }
+    } else {
+      this.lastCountdownSec = 0;
+    }
 
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -141,7 +176,7 @@ export class HudCanvas {
     const h = this.height;
     const compact = w < 760;
 
-    // 1. 3D-Projected Lock-On Reticle (under HUD widgets)
+    // 1. 3D-Projected Homing Lock-On Reticle
     if (state.homingTargetId && state.phase === 'racing') {
       const target = state.racers.find((r) => r.id === state.homingTargetId);
       if (target) {
@@ -151,85 +186,101 @@ export class HudCanvas {
           h,
         );
         if (proj.visible) {
-          this.drawHomingReticle(ctx, proj.x, proj.y, clamp(proj.scale, 0.75, 1.4));
+          this.drawHomingReticle(ctx, proj.x, proj.y, clamp(proj.scale, 0.75, 1.35));
         }
       }
     }
 
-    // 2. Screen-edge status FX (Emak Curse / Jukir Gaib)
+    // 2. Subtle Status Overlays (Emak Curse / Jukir Gaib)
     if (player.emakCurseTimerMs > 0) {
       this.drawEmakCurseOverlay(ctx, w, h, player.emakCurseTimerMs);
     }
     if (player.jukirTimerMs > 0) {
-      this.drawJukirOverlay(ctx, w, h, player.jukirTimerMs);
+      this.drawJukirOverlay(ctx, w, player.jukirTimerMs);
     }
 
-    // 3. Top-Left: Rank Badge + Sector Pill + Star Tokens
+    // 3. Top-Left: Minimalist Position + Lap + Sector + Token Chip
     this.drawTopLeft(ctx, state, player, compact);
 
-    // 4. Top-Center: Pause Pill + Item Box
+    // 4. Top-Center: Compact Translucent Held Item Card
     this.drawTopCenter(ctx, player, w, compact);
 
-    // 5. Top-Right: Lap + Clock + FPS/Quality + Tunnel indicator
+    // 5. Top-Right: Tabular Race Clock + Pause Button + Low-Contrast Perf
     this.drawTopRight(ctx, state, player, meta, w, compact);
 
-    // 6. Bottom-Left: Live Track Minimap
+    // 6. Bottom-Left: Clean Transparent Minimap
     this.drawMinimap(ctx, state, player, h, compact);
 
-    // 7. Bottom-Center: Drift Arc + Fire Tier + Nitro Bar + Heat Gauge + Stunt Combo
+    // 7. Bottom-Center: Sleek Nitro Bar, Drift Charge, Fire Tier & Heat
     this.drawBottomCenter(ctx, state, player, w, h, compact);
 
-    // 8. Bottom-Right: Retro Speedometer + Camera Mode Pill
-    this.drawSpeedometer(ctx, player, meta.cameraMode, w, h, compact);
+    // 8. Bottom-Right: Realistic Circular Tachometer + Gear + Speedometer
+    this.drawTachometer(ctx, player, meta.cameraMode, w, h, compact);
 
-    // 9. Rival Overtake Toasts (sliding right cardstock cards with portraits)
+    // 9. First-Time Control Hint Strip (countdown + first 6s of race, fades 4.5s..6.0s)
+    if (!compact && (state.phase === 'countdown' || (state.phase === 'racing' && state.raceTimeMs < 6000))) {
+      const alpha =
+        state.phase === 'countdown'
+          ? 0.96
+          : state.raceTimeMs < 4500
+            ? 0.96
+            : clamp(1 - (state.raceTimeMs - 4500) / 1500, 0, 1);
+      if (alpha > 0.01) {
+        this.drawControlHintStrip(ctx, w, h, alpha);
+      }
+    }
+
+    // 10. Sleek Rival Overtake Toasts
     this.drawRivalToasts(ctx, state, w, compact);
 
-    // 10. Comic Action Callouts (bouncing center-upper comic bursts)
-    this.drawComicCallouts(ctx, state, w, h);
+    // 11. Tasteful Non-Intrusive Callouts (y = 18%, max 2, smooth fade)
+    this.drawCallouts(ctx, state, w, h);
 
-    // 11. Wrong Way Warning
+    // 12. Wrong Way Warning
     if (player.wrongWay && state.phase === 'racing') {
       this.drawWrongWay(ctx, w, h);
     }
 
-    // 12. Countdown or GASPOL!! Splash / Finish Splash
+    // 13. Motorsport Start Lights (3-2-1-GASPOL!) & Finish Ribbon
     if (state.phase === 'countdown') {
-      this.drawCountdown(ctx, state, w, h);
+      this.drawCountdownLights(ctx, state, player, w, h);
     } else if (this.goBannerTimer > 0) {
-      this.drawGoSplash(ctx, state.circuit.id, w, h, this.goBannerTimer / 1.25);
+      this.drawGoLights(ctx, state.circuit.id, w, h, this.goBannerTimer / 1.15);
     } else if (state.phase === 'finished') {
-      this.drawFinishSplash(ctx, player, w, h);
+      this.drawFinishBanner(ctx, player, w, h);
     }
   }
 
-  private drawCard(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    radius: number,
-    fill: string,
-    stroke = INK,
-    borderWidth = 3,
-    shadowOffset = 4,
-  ): void {
-    ctx.save();
-    if (shadowOffset > 0) {
-      this.roundRectPath(ctx, x + shadowOffset, y + shadowOffset, w, h, radius);
-      ctx.fillStyle = 'rgba(8, 54, 60, 0.48)';
-      ctx.fill();
+  private resolveRpm01(player: VehicleSimState, phase: RaceRuntimeState['phase']): number {
+    if (typeof player.rpm01 === 'number' && Number.isFinite(player.rpm01)) {
+      return clamp(player.rpm01, 0.08, 1);
     }
-    this.roundRectPath(ctx, x, y, w, h, radius);
-    ctx.fillStyle = fill;
-    ctx.fill();
-    if (borderWidth > 0) {
-      ctx.lineWidth = borderWidth;
-      ctx.strokeStyle = stroke;
-      ctx.stroke();
+    if (phase === 'countdown') {
+      const rev = (player.throttle ?? 0) > 0.35 ? 0.62 + Math.sin(this.elapsedSec * 28) * 0.06 : 0.16;
+      return rev;
     }
-    ctx.restore();
+    const kmh = Math.abs(player.speedMs) * 3.6;
+    const gearSpan = 46;
+    const inGear = (kmh % gearSpan) / gearSpan;
+    const base = clamp(0.18 + inGear * 0.68 + (kmh / 240) * 0.22, 0.12, 0.98);
+    return player.nitroMode !== 'none' ? clamp(base + 0.14, 0, 1) : base;
+  }
+
+  private resolveGearLabel(player: VehicleSimState, phase: RaceRuntimeState['phase']): string {
+    if (typeof player.gear === 'number' && Number.isFinite(player.gear)) {
+      if (player.gear < 0) return 'R';
+      if (player.gear === 0) return 'N';
+      return `${Math.min(6, Math.round(player.gear))}`;
+    }
+    if (phase === 'countdown') return 'N';
+    if (player.speedMs < -1.2) return 'R';
+    const kmh = Math.abs(player.speedMs) * 3.6;
+    if (kmh < 4) return '1';
+    if (kmh < 52) return '1';
+    if (kmh < 96) return '2';
+    if (kmh < 142) return '3';
+    if (kmh < 188) return '4';
+    return '5';
   }
 
   private roundRectPath(
@@ -254,22 +305,45 @@ export class HudCanvas {
     ctx.closePath();
   }
 
-  private drawOutlinedText(
+  private drawGlassPanel(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number,
+    fill = GLASS_BG,
+    border = BORDER_LIGHT,
+    lineWidth = 1,
+  ): void {
+    ctx.save();
+    this.roundRectPath(ctx, x, y, w, h, radius);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (lineWidth > 0) {
+      ctx.lineWidth = lineWidth;
+      ctx.strokeStyle = border;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawShadowText(
     ctx: CanvasRenderingContext2D,
     text: string,
     x: number,
     y: number,
-    fill: string,
-    stroke = INK,
-    lineWidth = 5,
+    color: string,
+    shadowBlur = 8,
   ): void {
-    ctx.lineJoin = 'round';
-    ctx.miterLimit = 2;
-    ctx.lineWidth = lineWidth;
-    ctx.strokeStyle = stroke;
-    ctx.strokeText(text, x, y);
-    ctx.fillStyle = fill;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    ctx.shadowBlur = shadowBlur;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = color;
     ctx.fillText(text, x, y);
+    ctx.restore();
   }
 
   private drawTopLeft(
@@ -278,97 +352,101 @@ export class HudCanvas {
     player: VehicleSimState,
     compact: boolean,
   ): void {
-    const pad = compact ? 12 : 18;
-    const rankW = compact ? 84 : 106;
-    const rankH = compact ? 64 : 78;
+    const pad = compact ? 12 : 20;
+    const panelH = compact ? 50 : 58;
+    const posW = compact ? 68 : 82;
 
-    // Slight paper tilt for die-cut comic pop
-    ctx.save();
-    ctx.translate(pad + rankW * 0.5, pad + rankH * 0.5);
-    ctx.rotate(-0.035);
-    const badgeBg =
-      player.rank === 1 ? GOLD : player.rank === 2 ? '#e2e8f0' : player.rank === 3 ? '#f59e0b' : CREAM;
-    this.drawCard(ctx, -rankW * 0.5, -rankH * 0.5, rankW, rankH, 14, badgeBg, INK, 3.5, 5);
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `900 ${compact ? 36 : 46}px ${FONT_DISPLAY}`;
-    this.drawOutlinedText(
-      ctx,
-      `${player.rank}`,
-      -14,
-      -1,
-      player.rank === 1 ? '#ffffff' : CHILI,
-      INK,
-      5,
-    );
-
-    ctx.font = `800 ${compact ? 15 : 18}px ${FONT_DISPLAY}`;
-    ctx.fillStyle = INK;
-    ctx.fillText(`/${state.racers.length}`, 22, 10);
-
-    ctx.font = `800 ${compact ? 9 : 10}px ${FONT_BODY}`;
-    ctx.fillStyle = INK;
-    ctx.fillText('POSISI', 20, -14);
-    ctx.restore();
-
-    // Sector Name Pill
     const sector =
       state.circuit.sectors[player.sectorIndex] ?? state.spline.getSectorAt(player.splineS);
-    const secX = pad + rankW + 10;
-    const secY = pad + 4;
-    const secLabel = `S${sector.index + 1} · ${sector.name.toUpperCase()}`;
-    ctx.font = `800 ${compact ? 11 : 12.5}px ${FONT_BODY}`;
-    const secTextW = ctx.measureText(secLabel).width;
-    const secW = Math.min(compact ? 200 : 300, secTextW + 24);
-    const secH = compact ? 26 : 30;
-    this.drawCard(ctx, secX, secY, secW, secH, 9, CREAM, INK, 2.5, 3);
+    const sectorSub = `S${sector.index + 1} · ${sector.name}`;
+    const displayLap = Math.min(state.totalLaps, Math.max(1, player.lap));
+    const isFinalLap = displayLap === state.totalLaps && state.totalLaps > 1;
+    const isGacor = player.tokens >= 10;
+
+    ctx.font = `600 ${compact ? 10.5 : 11.5}px ${FONT_SANS}`;
+    const secW = ctx.measureText(sectorSub).width;
+    const rightColW = clamp(Math.max(secW + 24, compact ? 156 : 210), compact ? 156 : 196, compact ? 215 : 290);
+    const panelW = posW + rightColW;
+
+    this.drawGlassPanel(ctx, pad, pad, panelW, panelH, 12);
+
+    // Position accent bar on left edge
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(secX + 8, secY, secW - 16, secH);
-    ctx.clip();
-    ctx.fillStyle = INK;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(secLabel, secX + 12, secY + secH * 0.5 + 0.5);
+    this.roundRectPath(ctx, pad, pad + 8, 3, panelH - 16, 2);
+    ctx.fillStyle = player.rank === 1 ? GOLD : player.rank <= 3 ? '#E2E8F0' : CORAL;
+    ctx.fill();
     ctx.restore();
 
-    // ⭐ Token Counter (0..10, gold GACOR! at 10)
-    const tokX = secX;
-    const tokY = secY + secH + 8;
-    const isGacor = player.tokens >= 10;
-    const tokW = isGacor ? (compact ? 154 : 184) : compact ? 118 : 138;
-    const tokH = compact ? 28 : 32;
-    const pulse = isGacor ? 1 + Math.sin(this.elapsedSec * 9) * 0.045 : 1;
-
-    ctx.save();
-    ctx.translate(tokX + tokW * 0.5, tokY + tokH * 0.5);
-    ctx.scale(pulse, pulse);
-    this.drawCard(
-      ctx,
-      -tokW * 0.5,
-      -tokH * 0.5,
-      tokW,
-      tokH,
-      10,
-      isGacor ? GOLD : CREAM,
-      isGacor ? CHILI : INK,
-      isGacor ? 3.2 : 2.5,
-      3,
-    );
-
+    // Position Display (1 / 8)
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 ${compact ? 14 : 16}px ${FONT_DISPLAY}`;
-    const starText = `⭐ ${player.tokens}/10`;
-    ctx.fillStyle = INK;
-    ctx.fillText(starText, -tokW * 0.5 + 10, 1);
+    ctx.font = `900 ${compact ? 26 : 32}px ${FONT_SANS}`;
+    ctx.fillStyle = player.rank === 1 ? GOLD : TEXT_WHITE;
+    const rankStr = `${player.rank}`;
+    const rankX = pad + (compact ? 13 : 16);
+    const rankY = pad + panelH * 0.52;
+    ctx.fillText(rankStr, rankX, rankY);
 
-    if (isGacor) {
-      ctx.textAlign = 'right';
-      ctx.font = `900 ${compact ? 13 : 15}px ${FONT_DISPLAY}`;
-      this.drawOutlinedText(ctx, 'GACOR!', tokW * 0.5 - 10, 1, '#ffffff', CHILI, 4);
+    const rankNumW = ctx.measureText(rankStr).width;
+    ctx.font = `700 ${compact ? 12 : 14}px ${FONT_SANS}`;
+    ctx.fillStyle = TEXT_MUTED;
+    ctx.fillText(`/${state.racers.length}`, rankX + rankNumW + 2, rankY + 4);
+
+    // Vertical divider
+    ctx.fillStyle = BORDER_LIGHT;
+    ctx.fillRect(pad + posW, pad + 10, 1, panelH - 20);
+
+    // Right column top row: LAP 1/2 + Token chip
+    const rx = pad + posW + 12;
+    const topLineY = pad + (compact ? 16 : 19);
+
+    ctx.font = `800 ${compact ? 12 : 13.5}px ${FONT_SANS}`;
+    ctx.fillStyle = TEXT_WHITE;
+    const lapText = `LAP ${displayLap}/${state.totalLaps}`;
+    ctx.fillText(lapText, rx, topLineY);
+
+    let cursorX = rx + ctx.measureText(lapText).width + 8;
+
+    if (isFinalLap) {
+      ctx.font = `800 9.5px ${FONT_SANS}`;
+      const flW = 42;
+      this.drawGlassPanel(ctx, cursorX, topLineY - 8, flW, 16, 5, 'rgba(240, 78, 42, 0.28)', 'rgba(240, 78, 42, 0.6)', 1);
+      ctx.fillStyle = '#FCA5A5';
+      ctx.textAlign = 'center';
+      ctx.fillText('FINAL', cursorX + flW * 0.5, topLineY + 0.5);
+      ctx.textAlign = 'left';
+      cursorX += flW + 6;
     }
+
+    // Compact Token Chip (⭐ 0/10)
+    const tokLabel = isGacor ? `★ ${player.tokens}/10 GACOR` : `★ ${player.tokens}/10`;
+    ctx.font = `800 ${compact ? 9.5 : 10.5}px ${FONT_SANS}`;
+    const tokW = ctx.measureText(tokLabel).width + 12;
+    const tokX = Math.min(cursorX, pad + panelW - tokW - 8);
+    this.drawGlassPanel(
+      ctx,
+      tokX,
+      topLineY - 9,
+      tokW,
+      18,
+      6,
+      isGacor ? 'rgba(245, 184, 46, 0.24)' : 'rgba(255, 255, 255, 0.07)',
+      isGacor ? 'rgba(245, 184, 46, 0.7)' : BORDER_DIM,
+      1,
+    );
+    ctx.fillStyle = isGacor ? GOLD_BRIGHT : GOLD;
+    ctx.textAlign = 'center';
+    ctx.fillText(tokLabel, tokX + tokW * 0.5, topLineY + 0.5);
+
+    // Right column bottom row: clean Sector Subtitle
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rx, pad + panelH * 0.5, rightColW - 20, panelH * 0.5);
+    ctx.clip();
+    ctx.textAlign = 'left';
+    ctx.font = `600 ${compact ? 10.5 : 11.5}px ${FONT_SANS}`;
+    ctx.fillStyle = TEXT_MUTED;
+    ctx.fillText(sectorSub, rx, pad + (compact ? 36 : 41));
     ctx.restore();
   }
 
@@ -379,91 +457,85 @@ export class HudCanvas {
     compact: boolean,
   ): void {
     const cx = w * 0.5;
-    const topY = compact ? 10 : 14;
-    const boxSize = compact ? 64 : 78;
-    const isGacor = player.tokens >= 10;
-    const itemDef = player.heldItem ? ITEMS_BY_ID[player.heldItem] : null;
-
-    // Pause micro-pill just left of item box
-    const pW = compact ? 52 : 68;
-    const pH = compact ? 26 : 30;
-    const pX = cx - boxSize * 0.5 - pW - 10;
-    const pY = topY + (boxSize - pH) * 0.5;
-    this.pauseHitRect = { x: pX, y: pY, w: pW, h: pH };
-    this.drawCard(ctx, pX, pY, pW, pH, 9, CREAM, INK, 2.5, 3);
-    ctx.font = `800 ${compact ? 10 : 11}px ${FONT_BODY}`;
-    ctx.fillStyle = INK;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(compact ? '⏸' : '⏸ ESC', pX + pW * 0.5, pY + pH * 0.5 + 0.5);
-
-    // Item Slot Box
+    const topY = compact ? 12 : 18;
+    const boxSize = compact ? 50 : 58;
     const ix = cx - boxSize * 0.5;
-    const iy = topY;
+    const itemDef = player.heldItem ? ITEMS_BY_ID[player.heldItem] : null;
+    const isGacor = player.tokens >= 10;
+
+    if (!itemDef) {
+      // Quiet minimal slot outline when empty
+      ctx.save();
+      this.roundRectPath(ctx, ix, topY, boxSize, boxSize, 12);
+      ctx.fillStyle = 'rgba(10, 14, 24, 0.34)';
+      ctx.fill();
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 9px ${FONT_SANS}`;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.fillText('ITEM', cx, topY + boxSize * 0.5);
+      ctx.restore();
+      return;
+    }
 
     ctx.save();
-    if (isGacor && itemDef) {
+    if (isGacor) {
       ctx.shadowColor = GOLD;
-      ctx.shadowBlur = 14 + Math.sin(this.elapsedSec * 8) * 5;
+      ctx.shadowBlur = 14 + Math.sin(this.elapsedSec * 7) * 4;
     }
-    this.drawCard(
+    this.drawGlassPanel(
       ctx,
       ix,
-      iy,
+      topY,
       boxSize,
       boxSize,
-      16,
-      itemDef ? CREAM : 'rgba(255, 246, 223, 0.72)',
-      isGacor ? GOLD : INK,
-      isGacor ? 4 : 3.2,
-      5,
+      12,
+      'rgba(10, 14, 24, 0.82)',
+      isGacor ? GOLD : 'rgba(255, 255, 255, 0.24)',
+      isGacor ? 1.8 : 1,
     );
     ctx.restore();
 
-    if (itemDef) {
-      // Colored sunburst backing circle
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, iy + boxSize * 0.44, boxSize * 0.3, 0, Math.PI * 2);
-      ctx.fillStyle = itemDef.color;
-      ctx.globalAlpha = 0.24;
-      ctx.fill();
-      ctx.restore();
+    // Subtle colored aura inside slot
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, topY + boxSize * 0.42, boxSize * 0.28, 0, Math.PI * 2);
+    ctx.fillStyle = itemDef.color;
+    ctx.globalAlpha = 0.22;
+    ctx.fill();
+    ctx.restore();
 
-      // Icon
-      ctx.font = `${compact ? 26 : 32}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(itemDef.icon, cx, iy + boxSize * 0.42);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `${compact ? 22 : 26}px sans-serif`;
+    ctx.fillText(itemDef.icon, cx, topY + boxSize * 0.41);
 
-      // Short label pill
-      ctx.font = `900 ${compact ? 9.5 : 10.5}px ${FONT_BODY}`;
-      ctx.fillStyle = INK;
-      ctx.fillText(itemDef.shortLabel, cx, iy + boxSize - 11);
+    ctx.font = `800 ${compact ? 8.5 : 9.5}px ${FONT_SANS}`;
+    ctx.fillStyle = TEXT_WHITE;
+    ctx.fillText(itemDef.shortLabel.toUpperCase(), cx, topY + boxSize - 9);
 
-      // Keycap [E] badge top-right of slot
-      this.drawCard(ctx, ix + boxSize - 18, iy - 6, 24, 20, 6, GOLD, INK, 2, 2);
-      ctx.font = `900 11px ${FONT_BODY}`;
-      ctx.fillStyle = INK;
-      ctx.fillText('E', ix + boxSize - 6, iy + 5);
-
-      // GACOR gold crown badge top-left when 10 tokens
-      if (isGacor) {
-        this.drawCard(ctx, ix - 10, iy - 9, 54, 18, 6, CHILI, GOLD, 2, 2);
-        ctx.font = `900 9.5px ${FONT_BODY}`;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText('GACOR!', ix + 17, iy + 0.5);
-      }
-    } else {
-      ctx.font = `900 ${compact ? 22 : 28}px ${FONT_DISPLAY}`;
-      ctx.fillStyle = 'rgba(8, 54, 60, 0.28)';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('?', cx, iy + boxSize * 0.44);
-      ctx.font = `700 9px ${FONT_BODY}`;
-      ctx.fillStyle = 'rgba(8, 54, 60, 0.55)';
-      ctx.fillText('PAKET COD', cx, iy + boxSize - 11);
-    }
+    // Compact [E] Keycap badge
+    const badgeW = 19;
+    const badgeH = 17;
+    this.drawGlassPanel(
+      ctx,
+      ix + boxSize - badgeW + 5,
+      topY - 5,
+      badgeW,
+      badgeH,
+      5,
+      GOLD,
+      'rgba(10, 14, 24, 0.6)',
+      1,
+    );
+    ctx.font = `900 10px ${FONT_MONO}`;
+    ctx.fillStyle = '#0B0F19';
+    ctx.fillText('E', ix + boxSize - badgeW * 0.5 + 5, topY + 4);
   }
 
   private drawTopRight(
@@ -474,57 +546,68 @@ export class HudCanvas {
     w: number,
     compact: boolean,
   ): void {
-    const pad = compact ? 12 : 18;
-    const panelW = compact ? 142 : 178;
-    const panelH = compact ? 62 : 74;
-    const x = w - pad - panelW;
+    const pad = compact ? 12 : 20;
+    const pillH = compact ? 40 : 44;
+    const pauseSize = pillH;
+    const clockW = compact ? 92 : 112;
+    const totalW = clockW + pauseSize;
+    const x = w - pad - totalW;
     const y = pad;
 
-    this.drawCard(ctx, x, y, panelW, panelH, 14, CREAM, INK, 3.2, 5);
+    this.drawGlassPanel(ctx, x, y, totalW, pillH, 12);
 
-    const displayLap = Math.min(state.totalLaps, Math.max(1, player.lap));
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.font = `900 ${compact ? 14 : 17}px ${FONT_DISPLAY}`;
-    ctx.fillStyle = CHILI;
-    ctx.fillText(`LAP ${displayLap}/${state.totalLaps}`, x + 13, y + (compact ? 19 : 22));
-
-    // Final lap tag
-    if (displayLap === state.totalLaps && state.totalLaps > 1) {
-      ctx.textAlign = 'right';
-      ctx.font = `900 9.5px ${FONT_BODY}`;
-      ctx.fillStyle = EMERALD;
-      ctx.fillText('FINAL!', x + panelW - 12, y + (compact ? 19 : 22));
-    }
-
-    // Race Clock
-    ctx.textAlign = 'left';
-    ctx.font = `900 ${compact ? 21 : 26}px ${FONT_DISPLAY}`;
-    ctx.fillStyle = INK;
-    ctx.fillText(formatRaceTime(state.raceTimeMs), x + 13, y + (compact ? 45 : 52));
-
-    // FPS & Quality micro-pill beneath
-    const fpsY = y + panelH + 8;
-    const fpsText = `${Math.round(meta.fps)} FPS · ${meta.quality.toUpperCase()}`;
-    ctx.font = `800 10px ${FONT_BODY}`;
-    const pillW = Math.max(104, ctx.measureText(fpsText).width + 18);
-    const pillX = w - pad - pillW;
-    this.drawCard(ctx, pillX, fpsY, pillW, 22, 7, 'rgba(8, 54, 60, 0.82)', CREAM, 1.5, 0);
-    ctx.fillStyle = meta.fps >= 50 ? '#86efac' : GOLD;
+    // Tabular monospace race clock
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(fpsText, pillX + pillW * 0.5, fpsY + 11.5);
+    ctx.font = `700 ${compact ? 15 : 18}px ${FONT_MONO}`;
+    ctx.fillStyle = TEXT_WHITE;
+    ctx.fillText(formatRaceTime(state.raceTimeMs), x + clockW * 0.5, y + pillH * 0.52);
 
-    // Tunnel acoustics micro-badge when inside Semanggi / MRT / Alun-Alun tunnel
+    // Divider before Pause button
+    const pauseX = x + clockW;
+    ctx.fillStyle = BORDER_LIGHT;
+    ctx.fillRect(pauseX, y + 9, 1, pillH - 18);
+
+    // Pause button hit rect (generous touch-friendly padding)
+    this.pauseHitRect = {
+      x: pauseX - 4,
+      y: y - 4,
+      w: pauseSize + 8,
+      h: pillH + 8,
+    };
+
+    // Clean || pause icon bars
+    const barW = 3.2;
+    const barH = 13;
+    const cx = pauseX + pauseSize * 0.5;
+    const cy = y + pillH * 0.5;
+    ctx.fillStyle = TEXT_MUTED;
+    this.roundRectPath(ctx, cx - 5.2, cy - barH * 0.5, barW, barH, 1.5);
+    ctx.fill();
+    this.roundRectPath(ctx, cx + 2, cy - barH * 0.5, barW, barH, 1.5);
+    ctx.fill();
+
+    // Subtle low-contrast FPS & quality text beneath
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+    ctx.font = `600 10px ${FONT_MONO}`;
+    ctx.fillStyle = TEXT_SUBTLE;
+    ctx.fillText(
+      `${Math.round(meta.fps)} FPS · ${meta.quality.toUpperCase()}`,
+      w - pad - 2,
+      y + pillH + 6,
+    );
+
     if (player.inTunnel) {
-      const tunText = '🔊 GEMA TEROWONGAN';
-      const tunW = 132;
+      const tunY = y + pillH + 22;
+      const tunW = 104;
       const tunX = w - pad - tunW;
-      const tunY = fpsY + 28;
-      this.drawCard(ctx, tunX, tunY, tunW, 22, 7, CYAN, INK, 2, 2);
-      ctx.font = `800 9.5px ${FONT_BODY}`;
-      ctx.fillStyle = INK;
-      ctx.fillText(tunText, tunX + tunW * 0.5, tunY + 11.5);
+      this.drawGlassPanel(ctx, tunX, tunY, tunW, 20, 6, 'rgba(34, 211, 238, 0.16)', 'rgba(34, 211, 238, 0.45)', 1);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 9.5px ${FONT_SANS}`;
+      ctx.fillStyle = '#67E8F9';
+      ctx.fillText('TEROWONGAN', tunX + tunW * 0.5, tunY + 10.5);
     }
   }
 
@@ -570,14 +653,15 @@ export class HudCanvas {
     compact: boolean,
   ): void {
     const cache = this.ensureMinimapCache(state.spline);
-    const size = compact ? 116 : 156;
-    const pad = compact ? 12 : 18;
+    const size = compact ? 104 : 138;
+    const pad = compact ? 12 : 20;
     const x = pad;
-    const y = h - pad - size - (compact ? 94 : 0); // leaves room for touch controls on mobile
+    const y = h - pad - size - (compact ? 96 : 0);
 
-    this.drawCard(ctx, x, y, size, size, 16, 'rgba(255, 246, 223, 0.9)', INK, 3, 5);
+    // Ultra-clean transparent backdrop (no bulky frame)
+    this.drawGlassPanel(ctx, x, y, size, size, 14, GLASS_SOFT, BORDER_DIM, 1);
 
-    const innerPad = 18;
+    const innerPad = 16;
     const spanX = Math.max(1, cache.maxX - cache.minX);
     const spanZ = Math.max(1, cache.maxZ - cache.minZ);
     const scale = (size - innerPad * 2) / Math.max(spanX, spanZ);
@@ -600,69 +684,61 @@ export class HudCanvas {
 
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.lineWidth = compact ? 8 : 10;
-    ctx.strokeStyle = INK;
+    ctx.lineWidth = compact ? 5.5 : 7;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
     ctx.stroke();
 
-    ctx.lineWidth = compact ? 4.5 : 5.8;
-    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = compact ? 2.6 : 3.4;
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
     ctx.stroke();
 
-    // Start/Finish tick
+    // Start/Finish marker dot
     const sp = toMap(cache.startPoint.x, cache.startPoint.z);
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2;
+    ctx.fillStyle = TEXT_WHITE;
     ctx.beginPath();
-    ctx.arc(sp.mx, sp.my, 4.5, 0, Math.PI * 2);
+    ctx.arc(sp.mx, sp.my, 3, 0, Math.PI * 2);
     ctx.fill();
-    ctx.stroke();
 
-    // Ghost dot (cyan!)
+    // Ghost cyan dot
     if (state.ghostEnabled && state.ghostFrame) {
       const gp = toMap(state.ghostFrame.pos.x, state.ghostFrame.pos.z);
       ctx.fillStyle = CYAN;
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(gp.mx, gp.my, 4.5, 0, Math.PI * 2);
+      ctx.arc(gp.mx, gp.my, 3.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
     }
 
-    // Rival dots
+    // Subtle rival dots
     for (const r of state.racers) {
       if (r.isPlayer) continue;
       const rp = toMap(r.pos.x, r.pos.z);
-      const col = VEHICLES_BY_ID[r.vehicleId]?.colors.primary ?? CHILI;
+      const col = VEHICLES_BY_ID[r.vehicleId]?.colors.primary ?? '#94A3B8';
       ctx.fillStyle = col;
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = 'rgba(10, 14, 24, 0.85)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(rp.mx, rp.my, 4, 0, Math.PI * 2);
+      ctx.arc(rp.mx, rp.my, 3, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
 
-    // Player pulsing yellow chevron
+    // Glowing warm-gold player chevron
     const pp = toMap(player.pos.x, player.pos.z);
-    const pulseR = 6.5 + Math.sin(this.elapsedSec * 9) * 1.4;
-    ctx.fillStyle = 'rgba(255, 198, 50, 0.42)';
+    ctx.fillStyle = 'rgba(245, 184, 46, 0.28)';
     ctx.beginPath();
-    ctx.arc(pp.mx, pp.my, pulseR + 3, 0, Math.PI * 2);
+    ctx.arc(pp.mx, pp.my, 7.5 + Math.sin(this.elapsedSec * 7) * 1.1, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.translate(pp.mx, pp.my);
-    // yaw = atan2(dx, dz); map X = +x, map Y = +z
     ctx.rotate(Math.atan2(Math.sin(player.yaw), Math.cos(player.yaw)) * -1 + Math.PI);
     ctx.fillStyle = GOLD;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#0B0F19';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(0, -7);
-    ctx.lineTo(5.5, 6);
-    ctx.lineTo(0, 3.2);
-    ctx.lineTo(-5.5, 6);
+    ctx.moveTo(0, -6.5);
+    ctx.lineTo(4.8, 5.2);
+    ctx.lineTo(0, 2.6);
+    ctx.lineTo(-4.8, 5.2);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -678,274 +754,235 @@ export class HudCanvas {
     compact: boolean,
   ): void {
     const cx = w * 0.5;
-    const barW = compact ? Math.min(240, w - 160) : 330;
-    const barH = compact ? 22 : 26;
+    const barW = compact ? Math.min(210, w - 180) : 284;
+    const barH = compact ? 10 : 12;
     const barX = cx - barW * 0.5;
-    const barY = h - (compact ? 28 : 38) - barH;
+    // Leave clean room underneath for the slim First-Time Control Hint Strip
+    const barY = h - (compact ? 26 : 52) - barH;
 
-    // 1. Asphalt 3-Tier Nitro Bar
+    // 1. Sleek Horizontal Nitro Bar
     const nitroFrac = clamp(player.nitro / 100, 0, 1);
     const shockReady = player.nitro >= 95 || player.nitroMode === 'shockwave';
     const perfectActive = player.perfectWindowActive || player.nitroMode === 'perfect';
 
+    // Label row above nitro bar
+    ctx.textBaseline = 'bottom';
+    ctx.font = `700 ${compact ? 9.5 : 10.5}px ${FONT_SANS}`;
+    const leftLabel =
+      player.nitroMode === 'shockwave'
+        ? 'SHOCKWAVE AKTIF'
+        : shockReady
+          ? 'SHOCKWAVE SIAP · 2× SHIFT'
+          : perfectActive
+            ? 'PERFECT NITRO · [SHIFT]'
+            : 'NITRO';
+    ctx.textAlign = 'left';
+    this.drawShadowText(
+      ctx,
+      leftLabel,
+      barX + 1,
+      barY - 5,
+      shockReady ? MAGENTA : perfectActive ? CYAN : TEXT_MUTED,
+      6,
+    );
+
+    ctx.textAlign = 'right';
+    ctx.font = `700 ${compact ? 9.5 : 10.5}px ${FONT_MONO}`;
+    this.drawShadowText(ctx, `${Math.round(player.nitro)}%`, barX + barW - 1, barY - 5, TEXT_WHITE, 6);
+
+    // Track capsule
     ctx.save();
     if (shockReady) {
-      ctx.shadowColor = PURPLE;
-      ctx.shadowBlur = 16 + Math.sin(this.elapsedSec * 12) * 6;
+      ctx.shadowColor = MAGENTA;
+      ctx.shadowBlur = 14 + Math.sin(this.elapsedSec * 10) * 4;
     } else if (perfectActive) {
       ctx.shadowColor = CYAN;
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = 10;
     }
-    this.drawCard(
+    this.drawGlassPanel(
       ctx,
       barX,
       barY,
       barW,
       barH,
-      12,
-      '#15272b',
-      shockReady ? '#e879f9' : perfectActive ? CYAN : INK,
-      3.2,
-      4,
+      barH * 0.5,
+      'rgba(10, 14, 24, 0.78)',
+      shockReady ? 'rgba(232, 121, 249, 0.7)' : perfectActive ? 'rgba(34, 211, 238, 0.7)' : BORDER_LIGHT,
+      1,
     );
     ctx.restore();
 
-    // Inner fill
-    const innerPad = 4;
-    const fillMaxW = barW - innerPad * 2;
+    // Fill bar
+    const padIn = 2;
+    const fillMaxW = barW - padIn * 2;
     const fillW = fillMaxW * nitroFrac;
     if (fillW > 2) {
       const grad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
       if (player.nitroMode === 'shockwave' || shockReady) {
-        grad.addColorStop(0, '#c026d3');
-        grad.addColorStop(0.5, PURPLE);
-        grad.addColorStop(1, CYAN);
+        grad.addColorStop(0, PURPLE);
+        grad.addColorStop(0.6, MAGENTA);
+        grad.addColorStop(1, '#F5D0FE');
       } else if (player.nitroMode === 'perfect') {
-        grad.addColorStop(0, '#0284c7');
+        grad.addColorStop(0, '#0EA5E9');
         grad.addColorStop(1, CYAN);
       } else {
         grad.addColorStop(0, GOLD);
-        grad.addColorStop(0.65, '#f97316');
-        grad.addColorStop(1, CHILI);
+        grad.addColorStop(0.7, '#F58C2A');
+        grad.addColorStop(1, CORAL);
       }
       ctx.save();
-      this.roundRectPath(ctx, barX + innerPad, barY + innerPad, fillW, barH - innerPad * 2, 8);
+      this.roundRectPath(ctx, barX + padIn, barY + padIn, fillW, barH - padIn * 2, (barH - padIn * 2) * 0.5);
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.restore();
     }
 
-    // Highlighted Cyan Perfect Nitro Zone band
+    // Perfect Nitro cyan window marker
     if (player.perfectWindowActive && player.nitroMode === 'yellow') {
-      const zoneX = barX + innerPad + fillMaxW * 0.42;
+      const zoneX = barX + padIn + fillMaxW * 0.42;
       const zoneW = fillMaxW * 0.24;
       ctx.save();
-      ctx.fillStyle = 'rgba(0, 229, 255, 0.55)';
-      ctx.fillRect(zoneX, barY + 2, zoneW, barH - 4);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(zoneX, barY + 2, zoneW, barH - 4);
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.48)';
+      ctx.fillRect(zoneX, barY + 1, zoneW, barH - 2);
+      ctx.strokeStyle = CYAN;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(zoneX, barY + 1, zoneW, barH - 2);
       ctx.restore();
     }
 
-    // 3 segment divider ticks
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
-    ctx.lineWidth = 2;
+    // Subtle 3-tier tick marks
+    ctx.fillStyle = 'rgba(10, 14, 24, 0.55)';
     for (const frac of [0.33, 0.66]) {
-      const tx = barX + innerPad + fillMaxW * frac;
-      ctx.beginPath();
-      ctx.moveTo(tx, barY + 4);
-      ctx.lineTo(tx, barY + barH - 4);
-      ctx.stroke();
+      ctx.fillRect(barX + padIn + fillMaxW * frac, barY + 2, 1.5, barH - 4);
     }
 
-    // Nitro Label overlay
-    ctx.font = `900 ${compact ? 11 : 12.5}px ${FONT_BODY}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const nitroLabel =
-      player.nitroMode === 'shockwave'
-        ? '⚡ SHOCKWAVE UNGU!! ⚡'
-        : shockReady
-          ? '⚡ SHOCKWAVE SIAP! (2× SHIFT)'
-          : player.perfectWindowActive
-            ? '💠 PERFECT NITRO! [SHIFT]'
-            : `NITRO ${Math.round(player.nitro)}% · [SHIFT]`;
-    this.drawOutlinedText(ctx, nitroLabel, cx, barY + barH * 0.5 + 0.5, '#ffffff', INK, 3.5);
+    let stackY = barY - 24;
 
-    let stackY = barY - 12;
-
-    // 2. Surabaya 42°C Heat Gauge when heat42 weather & heat > 0.05
-    if (state.weatherId === 'heat42' && player.heatLevel > 0.05) {
-      const heatW = barW * 0.72;
-      const heatH = 16;
+    // 2. Engine Heat Bar (ONLY visible in heat42 when heatLevel > 0.25)
+    if (state.weatherId === 'heat42' && player.heatLevel > 0.25) {
+      const heatW = barW * 0.78;
+      const heatH = 8;
       const heatX = cx - heatW * 0.5;
       const heatY = stackY - heatH;
       const heatFrac = clamp(player.heatLevel, 0, 1);
       const cooling = player.inTunnel;
 
-      this.drawCard(ctx, heatX, heatY, heatW, heatH, 8, '#2b1313', INK, 2.2, 2);
-      this.roundRectPath(ctx, heatX + 3, heatY + 3, (heatW - 6) * heatFrac, heatH - 6, 5);
-      ctx.fillStyle = cooling ? CYAN : heatFrac > 0.75 ? '#ef4444' : '#f97316';
+      this.drawGlassPanel(ctx, heatX, heatY, heatW, heatH, 4, 'rgba(10, 14, 24, 0.72)', BORDER_DIM, 1);
+      this.roundRectPath(ctx, heatX + 1.5, heatY + 1.5, (heatW - 3) * heatFrac, heatH - 3, 3);
+      ctx.fillStyle = cooling ? CYAN : heatFrac > 0.75 ? '#EF4444' : '#F97316';
       ctx.fill();
 
-      ctx.font = `800 9.5px ${FONT_BODY}`;
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      this.drawOutlinedText(
+      ctx.textBaseline = 'bottom';
+      ctx.font = `700 9.5px ${FONT_SANS}`;
+      this.drawShadowText(
         ctx,
-        cooling ? '❄️ ADEM TEROWONGAN' : `🔥 ASPAL MENDIDIH 42°C (${Math.round(heatFrac * 100)}%)`,
+        cooling ? 'PENDINGINAN TEROWONGAN' : `PANAS MESIN ${Math.round(heatFrac * 100)}%`,
         cx,
-        heatY + heatH * 0.5 + 0.5,
-        '#ffffff',
-        INK,
-        3,
+        heatY - 3,
+        cooling ? CYAN : '#FDBA74',
+        5,
       );
-      stackY = heatY - 10;
+      stackY = heatY - 20;
     }
 
-    // 3. Active Fire Tier Halo Pill (CTR Fire Reserve!)
+    // 3. Active Fire Reserve Tier micro-badge
     if (player.fireTier > 0) {
       const label = FIRE_TIER_LABELS[player.fireTier];
-      const pillW = compact ? 156 : 196;
-      const pillH = compact ? 26 : 30;
+      const tierCol = player.fireTier === 3 ? CYAN : player.fireTier === 2 ? '#FB923C' : GOLD;
+      const pillW = compact ? 132 : 156;
+      const pillH = 22;
       const pillX = cx - pillW * 0.5;
       const pillY = stackY - pillH;
-      const tierColor =
-        player.fireTier === 3 ? CYAN : player.fireTier === 2 ? '#fb923c' : GOLD;
-
-      ctx.save();
-      ctx.shadowColor = tierColor;
-      ctx.shadowBlur = player.fireTier === 3 ? 16 : 10;
-      this.drawCard(ctx, pillX, pillY, pillW, pillH, 13, tierColor, INK, 2.8, 3);
-      ctx.restore();
-
-      // Tiny reserve meter strip at bottom of pill
       const resFrac = clamp(player.reserveTimerMs / 4500, 0, 1);
-      ctx.fillStyle = 'rgba(8, 54, 60, 0.28)';
-      ctx.fillRect(pillX + 12, pillY + pillH - 6, pillW - 24, 3.5);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(pillX + 12, pillY + pillH - 6, (pillW - 24) * resFrac, 3.5);
 
-      ctx.font = `900 ${compact ? 12 : 14}px ${FONT_DISPLAY}`;
+      this.drawGlassPanel(ctx, pillX, pillY, pillW, pillH, 8, GLASS_BG, tierCol, 1);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.fillRect(pillX + 10, pillY + pillH - 4, pillW - 20, 2);
+      ctx.fillStyle = tierCol;
+      ctx.fillRect(pillX + 10, pillY + pillH - 4, (pillW - 20) * resFrac, 2);
+
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      this.drawOutlinedText(
-        ctx,
-        player.fireTier === 3 ? `⚡ ${label}!` : `🔥 ${label}`,
-        cx,
-        pillY + pillH * 0.44,
-        '#ffffff',
-        INK,
-        3.5,
-      );
-      stackY = pillY - 10;
+      ctx.font = `800 10.5px ${FONT_SANS}`;
+      ctx.fillStyle = tierCol;
+      ctx.fillText(label, cx, pillY + 9.5);
+      stackY = pillY - 8;
     }
 
-    // 4. Stunt Combo / Airborne Trick Pill
-    if (!player.grounded && (player.airborneTimeMs > 220 || player.stuntCombo > 0)) {
+    // 4. Drift Charge Meter (ONLY visible while player.drifting!)
+    if (player.drifting) {
+      const driftW = compact ? 168 : 210;
+      const driftH = 8;
+      const driftX = cx - driftW * 0.5;
+      const driftY = stackY - driftH;
+      const gauge = clamp(player.driftGauge, 0, 1);
+
+      const stageCol =
+        player.driftStage >= 3
+          ? CYAN
+          : player.driftStage === 2
+            ? '#FB923C'
+            : GOLD;
+
+      ctx.save();
+      if (player.driftStage >= 1) {
+        ctx.shadowColor = stageCol;
+        ctx.shadowBlur = 12;
+      }
+      this.drawGlassPanel(ctx, driftX, driftY, driftW, driftH, 4, 'rgba(10, 14, 24, 0.78)', BORDER_LIGHT, 1);
+      if (gauge > 0.01) {
+        const g = ctx.createLinearGradient(driftX, driftY, driftX + driftW, driftY);
+        g.addColorStop(0, GOLD);
+        g.addColorStop(0.62, '#FB923C');
+        g.addColorStop(1, CYAN);
+        this.roundRectPath(ctx, driftX + 1.5, driftY + 1.5, (driftW - 3) * gauge, driftH - 3, 3);
+        ctx.fillStyle = g;
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Stage tick marks (35%, 65%, 88%)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      for (const mark of [0.35, 0.65, 0.88]) {
+        ctx.fillRect(driftX + 1.5 + (driftW - 3) * mark, driftY - 1, 1.5, driftH + 2);
+      }
+
+      const driftPrompt =
+        player.driftStage >= 3
+          ? 'DRIFT MAX · [SHIFT] BOOST!'
+          : player.driftStage === 2
+            ? 'DRIFT T2 · [SHIFT]'
+            : player.driftStage === 1
+              ? '[SHIFT] BOOST'
+              : 'DRIFTING';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.font = `800 10.5px ${FONT_SANS}`;
+      this.drawShadowText(ctx, driftPrompt, cx, driftY - 4, stageCol, 6);
+      stackY = driftY - 22;
+    }
+
+    // 5. Airborne Stunt Combo pill
+    if (!player.grounded && (player.airborneTimeMs > 240 || player.stuntCombo > 0)) {
       const stuntText =
         player.stuntCombo > 0
-          ? `🌀 STUNT COMBO ×${player.stuntCombo}!`
-          : '✈️ AIRTIME! [SPACE + WASD] FLIP';
-      const stW = compact ? 185 : 225;
-      const stH = 26;
+          ? `STUNT COMBO ×${player.stuntCombo}`
+          : 'AIRTIME · [SPACE + WASD]';
+      const stW = compact ? 156 : 186;
+      const stH = 22;
       const stX = cx - stW * 0.5;
       const stY = stackY - stH;
-      this.drawCard(ctx, stX, stY, stW, stH, 10, MAGENTA, INK, 2.5, 3);
-      ctx.font = `900 11.5px ${FONT_BODY}`;
+      this.drawGlassPanel(ctx, stX, stY, stW, stH, 8, 'rgba(168, 85, 247, 0.28)', 'rgba(232, 121, 249, 0.65)', 1);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      this.drawOutlinedText(ctx, stuntText, cx, stY + stH * 0.5 + 0.5, '#ffffff', INK, 3);
-      stackY = stY - 10;
-    }
-
-    // 5. CTR 3-Stage Drift Arc Gauge (appears dynamically when drifting!)
-    if (player.drifting || player.driftGauge > 0.03) {
-      const arcR = compact ? 54 : 72;
-      const arcCx = cx;
-      const arcCy = stackY + 14;
-      const startA = Math.PI * 1.12;
-      const endA = Math.PI * 1.88;
-      const gauge = clamp(player.driftGauge, 0, 1);
-      const fillA = startA + (endA - startA) * gauge;
-
-      ctx.save();
-      // Background arc
-      ctx.beginPath();
-      ctx.arc(arcCx, arcCy, arcR, startA, endA);
-      ctx.lineWidth = compact ? 14 : 18;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = INK;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(arcCx, arcCy, arcR, startA, endA);
-      ctx.lineWidth = compact ? 9 : 12;
-      ctx.strokeStyle = 'rgba(255, 246, 223, 0.25)';
-      ctx.stroke();
-
-      // Colored stage arc fill
-      if (gauge > 0.01) {
-        const arcColor =
-          player.driftStage >= 3
-            ? '#ff2e63'
-            : player.driftStage === 2
-              ? '#fb923c'
-              : player.driftStage === 1
-                ? GOLD
-                : '#fde047';
-        ctx.beginPath();
-        ctx.arc(arcCx, arcCy, arcR, startA, fillA);
-        ctx.lineWidth = compact ? 9.5 : 12.5;
-        ctx.strokeStyle = arcColor;
-        ctx.stroke();
-      }
-
-      // Stage tick marks at 0.35, 0.65, 0.88
-      for (const mark of [0.35, 0.65, 0.88]) {
-        const ang = startA + (endA - startA) * mark;
-        const x1 = arcCx + Math.cos(ang) * (arcR - 8);
-        const y1 = arcCy + Math.sin(ang) * (arcR - 8);
-        const x2 = arcCx + Math.cos(ang) * (arcR + 8);
-        const y2 = arcCy + Math.sin(ang) * (arcR + 8);
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-      }
-
-      // Dynamic Boost prompt
-      const prompt =
-        player.driftStage >= 3
-          ? '🔥 [SHIFT] MENYALA!!'
-          : player.driftStage === 2
-            ? '⚡ [SHIFT] BOOST T2!'
-            : player.driftStage === 1
-              ? '[SHIFT] BOOST!'
-              : 'CTR DRIFT...';
-      const flashScale = player.driftStage >= 1 ? 1 + Math.sin(this.elapsedSec * 18) * 0.08 : 1;
-      ctx.translate(arcCx, arcCy - arcR - 14);
-      ctx.scale(flashScale, flashScale);
-      ctx.font = `900 ${compact ? 14 : 17}px ${FONT_DISPLAY}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      this.drawOutlinedText(
-        ctx,
-        prompt,
-        0,
-        0,
-        player.driftStage >= 3 ? GOLD : '#ffffff',
-        INK,
-        4.5,
-      );
-      ctx.restore();
+      ctx.font = `800 10px ${FONT_SANS}`;
+      ctx.fillStyle = '#F5D0FE';
+      ctx.fillText(stuntText, cx, stY + stH * 0.5 + 0.5);
     }
   }
 
-  private drawSpeedometer(
+  private drawTachometer(
     ctx: CanvasRenderingContext2D,
     player: VehicleSimState,
     cameraMode: CameraMode,
@@ -953,115 +990,225 @@ export class HudCanvas {
     h: number,
     compact: boolean,
   ): void {
-    const pad = compact ? 12 : 18;
-    const radius = compact ? 52 : 68;
-    const cx = w - pad - radius - 8;
-    const cy = h - pad - radius * 0.72 - (compact ? 110 : 14);
+    const pad = compact ? 12 : 22;
+    const radius = compact ? 48 : 66;
+    const cx = w - pad - radius;
+    const cy = h - pad - radius - (compact ? 104 : 24);
 
-    // Backing cardstock circle
+    // Smoked-glass circular dial backing
     ctx.save();
+    const bgGrad = ctx.createRadialGradient(cx, cy - radius * 0.2, radius * 0.15, cx, cy, radius);
+    bgGrad.addColorStop(0, 'rgba(18, 24, 38, 0.8)');
+    bgGrad.addColorStop(1, 'rgba(8, 12, 22, 0.78)');
     ctx.beginPath();
-    ctx.arc(cx + 4, cy + 4, radius + 5, Math.PI * 0.85, Math.PI * 2.15);
-    ctx.lineTo(cx + 4, cy + 4);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(8, 54, 60, 0.44)';
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = bgGrad;
     ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius + 5, Math.PI * 0.85, Math.PI * 2.15);
-    ctx.lineTo(cx, cy);
-    ctx.closePath();
-    ctx.fillStyle = CREAM;
-    ctx.fill();
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = BORDER_LIGHT;
     ctx.stroke();
 
-    // Colored speed arc track (0..260 km/h)
-    const startA = Math.PI * 0.92;
-    const endA = Math.PI * 2.08;
-    const kmh = clamp(this.smoothedSpeedKmh, 0, 275);
-    const speedFrac = clamp(kmh / 260, 0, 1);
+    // RPM Arc (240° sweep: 150° -> 390°)
+    const startA = Math.PI * 0.82;
+    const endA = Math.PI * 2.18;
+    const arcR = radius - (compact ? 8 : 10);
+    const rpm = clamp(this.smoothedRpm01, 0.06, 1);
 
+    // Subtle background track
     ctx.beginPath();
-    ctx.arc(cx, cy, radius - 8, startA, endA);
-    ctx.lineWidth = 8;
+    ctx.arc(cx, cy, arcR, startA, endA);
+    ctx.lineWidth = compact ? 5.5 : 7;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = CREAM_DARK;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
     ctx.stroke();
 
-    const activeColor =
-      player.nitroMode === 'shockwave'
-        ? PURPLE
-        : player.fireTier === 3 || kmh >= 215
-          ? CYAN
-          : kmh >= 165
-            ? CHILI
-            : GOLD;
-
+    // Redline zone hint at upper 15% of arc
+    const redStart = startA + (endA - startA) * 0.84;
     ctx.beginPath();
-    ctx.arc(cx, cy, radius - 8, startA, startA + (endA - startA) * speedFrac);
-    ctx.lineWidth = 8.5;
-    ctx.strokeStyle = activeColor;
+    ctx.arc(cx, cy, arcR, redStart, endA);
+    ctx.lineWidth = compact ? 5.5 : 7;
+    ctx.strokeStyle = 'rgba(240, 78, 42, 0.28)';
     ctx.stroke();
 
-    // Dial tick marks
-    for (let i = 0; i <= 13; i++) {
-      const f = i / 13;
+    // Active RPM fill colored warm white -> amber -> redline!
+    const activeEnd = startA + (endA - startA) * rpm;
+    const rpmColor =
+      rpm >= 0.85
+        ? CORAL
+        : rpm >= 0.66
+          ? GOLD
+          : '#F1F5F9';
+
+    ctx.save();
+    if (rpm >= 0.82) {
+      ctx.shadowColor = CORAL;
+      ctx.shadowBlur = 10;
+    } else if (rpm >= 0.66) {
+      ctx.shadowColor = GOLD;
+      ctx.shadowBlur = 7;
+    }
+    ctx.beginPath();
+    ctx.arc(cx, cy, arcR, startA, activeEnd);
+    ctx.lineWidth = compact ? 5.5 : 7;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = rpmColor;
+    ctx.stroke();
+    ctx.restore();
+
+    // Crisp radial tick marks
+    const tickCount = 16;
+    for (let i = 0; i <= tickCount; i++) {
+      const f = i / tickCount;
       const ang = startA + (endA - startA) * f;
-      const major = i % 2 === 0;
-      const r0 = radius - (major ? 20 : 15);
-      const r1 = radius - 3;
+      const major = i % 4 === 0;
+      const rIn = arcR - (major ? 10 : 7);
+      const rOut = arcR - 3.5;
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
-      ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
-      ctx.lineWidth = major ? 2.4 : 1.3;
-      ctx.strokeStyle = i >= 10 ? CHILI : INK;
+      ctx.moveTo(cx + Math.cos(ang) * rIn, cy + Math.sin(ang) * rIn);
+      ctx.lineTo(cx + Math.cos(ang) * rOut, cy + Math.sin(ang) * rOut);
+      ctx.lineWidth = major ? 1.6 : 1;
+      ctx.strokeStyle = f >= 0.84 ? 'rgba(240, 78, 42, 0.85)' : major ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.2)';
       ctx.stroke();
     }
 
-    // Animated speedometer needle
-    const needleA = startA + (endA - startA) * speedFrac;
-    ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(needleA) * 8, cy - Math.sin(needleA) * 8);
-    ctx.lineTo(cx + Math.cos(needleA) * (radius - 14), cy + Math.sin(needleA) * (radius - 14));
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = CHILI;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, 6, 0, Math.PI * 2);
-    ctx.fillStyle = INK;
-    ctx.fill();
-
-    // Digital readout pill
-    const digW = compact ? 74 : 90;
-    const digH = compact ? 30 : 34;
-    this.drawCard(ctx, cx - digW * 0.5, cy + 12, digW, digH, 9, INK, GOLD, 2.2, 2);
+    // Center Gear Indicator (1..5)
+    const gearStr = this.resolveGearLabel(player, this.prevPhase ?? 'racing');
+    const gearBoxW = compact ? 22 : 26;
+    const gearBoxH = compact ? 18 : 21;
+    const gearY = cy - (compact ? 25 : 33);
+    this.drawGlassPanel(
+      ctx,
+      cx - gearBoxW * 0.5,
+      gearY,
+      gearBoxW,
+      gearBoxH,
+      6,
+      rpm >= 0.88 ? 'rgba(240, 78, 42, 0.28)' : 'rgba(245, 184, 46, 0.16)',
+      rpm >= 0.88 ? 'rgba(240, 78, 42, 0.7)' : 'rgba(245, 184, 46, 0.52)',
+      1,
+    );
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 ${compact ? 19 : 23}px ${FONT_DISPLAY}`;
-    ctx.fillStyle = kmh >= 210 ? CYAN : GOLD;
-    ctx.fillText(`${Math.round(kmh)}`, cx - 10, cy + 12 + digH * 0.5 + 1);
-    ctx.font = `800 8.5px ${FONT_BODY}`;
-    ctx.fillStyle = CREAM;
-    ctx.fillText('KM/H', cx + 23, cy + 12 + digH * 0.5 + 2);
+    ctx.font = `800 ${compact ? 11 : 13}px ${FONT_MONO}`;
+    ctx.fillStyle = rpm >= 0.88 ? '#FCA5A5' : GOLD_BRIGHT;
+    ctx.fillText(gearStr, cx, gearY + gearBoxH * 0.52);
+
+    // Bold Digital Speedometer Readout
+    const kmh = clamp(Math.round(this.smoothedSpeedKmh), 0, 299);
+    const speedCol =
+      player.nitroMode === 'shockwave'
+        ? MAGENTA
+        : player.fireTier === 3 || kmh >= 210
+          ? CYAN
+          : TEXT_WHITE;
+    ctx.font = `900 ${compact ? 25 : 35}px ${FONT_SANS}`;
+    ctx.fillStyle = speedCol;
+    ctx.fillText(`${kmh}`, cx, cy + (compact ? 6 : 8));
+
+    ctx.font = `700 ${compact ? 8.5 : 10}px ${FONT_SANS}`;
+    ctx.fillStyle = TEXT_MUTED;
+    ctx.fillText('KM/H', cx, cy + (compact ? 24 : 32));
     ctx.restore();
 
-    // Camera Mode Pill under speedometer
+    // Subtle [C] CHASE pill underneath
     if (!compact) {
       const camText = CAMERA_LABELS[cameraMode];
-      const camW = 108;
-      const camX = w - pad - camW;
-      const camY = h - pad - 24;
-      this.drawCard(ctx, camX, camY, camW, 22, 7, 'rgba(255, 246, 223, 0.88)', INK, 2, 2);
-      ctx.font = `800 10px ${FONT_BODY}`;
-      ctx.fillStyle = INK;
+      const camW = 92;
+      const camH = 20;
+      const camX = cx - camW * 0.5;
+      const camY = cy + radius + 8;
+      this.drawGlassPanel(ctx, camX, camY, camW, camH, 6, GLASS_SOFT, BORDER_DIM, 1);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(camText, camX + camW * 0.5, camY + 11.5);
+      ctx.font = `700 9.5px ${FONT_MONO}`;
+      ctx.fillStyle = TEXT_MUTED;
+      ctx.fillText(camText, cx, camY + camH * 0.52);
     }
+  }
+
+  private drawControlHintStrip(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    alpha: number,
+  ): void {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Measure total strip width accurately
+    const keyFont = `800 10px ${FONT_MONO}`;
+    const lblFont = `600 10.5px ${FONT_SANS}`;
+    const itemWidths: Array<{ keyW: number; lblW: number; total: number }> = [];
+    let totalContentW = 0;
+
+    for (let i = 0; i < CONTROL_HINTS.length; i++) {
+      const item = CONTROL_HINTS[i]!;
+      ctx.font = keyFont;
+      const keyW = ctx.measureText(item.key).width + 10;
+      ctx.font = lblFont;
+      const lblW = ctx.measureText(item.label).width;
+      const total = keyW + 5 + lblW;
+      itemWidths.push({ keyW, lblW, total });
+      totalContentW += total;
+      if (i < CONTROL_HINTS.length - 1) totalContentW += 16;
+    }
+
+    const padX = 14;
+    const stripW = Math.min(w - 32, totalContentW + padX * 2);
+    const stripH = 28;
+    const stripX = (w - stripW) * 0.5;
+    const stripY = h - stripH - 12;
+
+    this.drawGlassPanel(ctx, stripX, stripY, stripW, stripH, 9, 'rgba(10, 14, 24, 0.72)', BORDER_LIGHT, 1);
+
+    ctx.beginPath();
+    ctx.rect(stripX + 6, stripY, stripW - 12, stripH);
+    ctx.clip();
+
+    let curX = stripX + (stripW - totalContentW) * 0.5;
+    const midY = stripY + stripH * 0.5;
+
+    for (let i = 0; i < CONTROL_HINTS.length; i++) {
+      const item = CONTROL_HINTS[i]!;
+      const dim = itemWidths[i]!;
+
+      // Keycap pill
+      this.drawGlassPanel(
+        ctx,
+        curX,
+        midY - 8.5,
+        dim.keyW,
+        17,
+        4,
+        'rgba(245, 184, 46, 0.16)',
+        'rgba(245, 184, 46, 0.42)',
+        1,
+      );
+      ctx.font = keyFont;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = GOLD_BRIGHT;
+      ctx.fillText(item.key, curX + dim.keyW * 0.5, midY + 0.5);
+
+      curX += dim.keyW + 5;
+
+      // Label
+      ctx.font = lblFont;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = TEXT_MUTED;
+      ctx.fillText(item.label, curX, midY + 0.5);
+
+      curX += dim.lblW;
+
+      if (i < CONTROL_HINTS.length - 1) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+        ctx.textAlign = 'center';
+        ctx.fillText('·', curX + 8, midY + 0.5);
+        curX += 16;
+      }
+    }
+
+    ctx.restore();
   }
 
   private drawHomingReticle(
@@ -1070,42 +1217,37 @@ export class HudCanvas {
     y: number,
     scale: number,
   ): void {
-    const r = 34 * scale;
-    const pulse = 1 + Math.sin(this.elapsedSec * 16) * 0.1;
+    const r = 28 * scale;
+    const pulse = 1 + Math.sin(this.elapsedSec * 14) * 0.08;
 
     ctx.save();
     ctx.translate(x, y);
     ctx.save();
-    ctx.rotate(this.elapsedSec * 2.4);
+    ctx.rotate(this.elapsedSec * 2.2);
     ctx.scale(pulse, pulse);
 
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = CORAL;
+    ctx.lineWidth = 2.5;
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2;
       ctx.beginPath();
-      ctx.arc(0, 0, r, a + 0.25, a + Math.PI * 0.5 - 0.25);
+      ctx.arc(0, 0, r, a + 0.3, a + Math.PI * 0.5 - 0.3);
       ctx.stroke();
     }
     ctx.restore();
 
-    // Center crosshair dot
-    ctx.fillStyle = '#22c55e';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2;
+    ctx.fillStyle = EMERALD;
     ctx.beginPath();
-    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.stroke();
 
-    // Label tag
-    const tagW = 128;
-    this.drawCard(ctx, -tagW * 0.5, -r - 28, tagW, 22, 6, '#22c55e', INK, 2.2, 2);
-    ctx.font = `900 10.5px ${FONT_BODY}`;
+    const tagW = 104;
+    this.drawGlassPanel(ctx, -tagW * 0.5, -r - 24, tagW, 19, 6, 'rgba(10, 14, 24, 0.82)', EMERALD, 1);
+    ctx.font = `800 9.5px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = INK;
-    ctx.fillText('🎯 LOCK: GAS MELON!', 0, -r - 16.5);
+    ctx.fillStyle = '#86EFAC';
+    ctx.fillText('LOCK · GAS MELON', 0, -r - 14);
     ctx.restore();
   }
 
@@ -1115,61 +1257,27 @@ export class HudCanvas {
     h: number,
     remainingMs: number,
   ): void {
-    const flash = 0.5 + 0.5 * Math.sin(this.elapsedSec * 14);
+    const flash = 0.5 + 0.5 * Math.sin(this.elapsedSec * 12);
 
-    // Pulsing warning screen border
     ctx.save();
-    ctx.strokeStyle = `rgba(239, 68, 68, ${0.4 + flash * 0.35})`;
-    ctx.lineWidth = 14;
-    ctx.strokeRect(7, 7, w - 14, h - 14);
+    // Subtle red edge warning vignette
+    ctx.strokeStyle = `rgba(240, 78, 42, ${0.26 + flash * 0.24})`;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
 
-    // Dizzy spinning comic eyes on left and right edges
-    for (const side of [-1, 1]) {
-      const ex = side < 0 ? 58 : w - 58;
-      const ey = h * 0.44;
-      ctx.save();
-      ctx.translate(ex, ey);
-      ctx.beginPath();
-      ctx.arc(0, 0, 30, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = INK;
-      ctx.stroke();
-
-      // Rotating dizzy spiral
-      ctx.rotate(this.elapsedSec * 8 * side);
-      ctx.strokeStyle = MAGENTA;
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      for (let t = 0; t < Math.PI * 4.5; t += 0.25) {
-        const sr = t * 1.6;
-        const sx = Math.cos(t) * sr;
-        const sy = Math.sin(t) * sr;
-        if (t === 0) ctx.moveTo(sx, sy);
-        else ctx.lineTo(sx, sy);
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Top-center chaotic curse banner
-    const bannerW = Math.min(w - 36, 460);
-    const bannerH = 44;
-    const bx = w * 0.5 - bannerW * 0.5;
-    const by = 104 + Math.sin(this.elapsedSec * 12) * 3;
-    this.drawCard(ctx, bx, by, bannerW, bannerH, 12, '#ef4444', GOLD, 3.5, 5);
-    ctx.font = `900 ${w < 640 ? 14 : 18}px ${FONT_DISPLAY}`;
+    const bannerW = Math.min(w - 36, 390);
+    const bannerH = 34;
+    const bx = (w - bannerW) * 0.5;
+    const by = 86;
+    this.drawGlassPanel(ctx, bx, by, bannerW, bannerH, 10, 'rgba(127, 29, 29, 0.84)', CORAL, 1.2);
+    ctx.font = `800 ${w < 640 ? 11.5 : 13}px ${FONT_SANS}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    this.drawOutlinedText(
-      ctx,
-      `⚠️ SEIN KIRI... BELOK KANAN! SETIR TERBALIK (${(remainingMs / 1000).toFixed(1)}s)`,
+    ctx.fillStyle = GOLD_BRIGHT;
+    ctx.fillText(
+      `SEIN KIRI BELOK KANAN · SETIR TERBALIK (${(remainingMs / 1000).toFixed(1)}s)`,
       w * 0.5,
-      by + bannerH * 0.5 + 1,
-      GOLD,
-      INK,
-      4,
+      by + bannerH * 0.5 + 0.5,
     );
     ctx.restore();
   }
@@ -1177,67 +1285,62 @@ export class HudCanvas {
   private drawJukirOverlay(
     ctx: CanvasRenderingContext2D,
     w: number,
-    _h: number,
     remainingMs: number,
   ): void {
-    const bannerW = Math.min(w - 36, 400);
-    const bannerH = 44;
-    const bx = w * 0.5 - bannerW * 0.5;
-    const by = 156;
+    const bannerW = Math.min(w - 36, 330);
+    const bannerH = 32;
+    const bx = (w - bannerW) * 0.5;
+    const by = 126;
 
     ctx.save();
-    this.drawCard(ctx, bx, by, bannerW, bannerH, 12, '#f97316', '#fde047', 3.5, 5);
-    ctx.font = `900 ${w < 640 ? 14 : 17.5}px ${FONT_DISPLAY}`;
+    this.drawGlassPanel(ctx, bx, by, bannerW, bannerH, 10, 'rgba(124, 45, 18, 0.84)', GOLD, 1.2);
+    ctx.font = `800 ${w < 640 ? 11.5 : 13}px ${FONT_SANS}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    this.drawOutlinedText(
-      ctx,
-      `🦺 PRIIIT! TERUS... KENA! -Rp 2.000 (${(remainingMs / 1000).toFixed(1)}s)`,
+    ctx.fillStyle = TEXT_WHITE;
+    ctx.fillText(
+      `PRIIIT! JUKIR GAIB · -Rp 2.000 (${(remainingMs / 1000).toFixed(1)}s)`,
       w * 0.5,
-      by + bannerH * 0.5 + 1,
-      '#ffffff',
-      INK,
-      4,
+      by + bannerH * 0.5 + 0.5,
     );
     ctx.restore();
   }
 
-  private drawComicCallouts(
+  private drawCallouts(
     ctx: CanvasRenderingContext2D,
     state: RaceRuntimeState,
     w: number,
     h: number,
   ): void {
     const now = state.raceTimeMs;
-    const active = state.callouts.filter(
-      (c) => now >= c.createdAtMs && now - c.createdAtMs < c.durationMs,
-    );
+    const active = state.callouts.filter((c) => {
+      if (now < c.createdAtMs || now - c.createdAtMs >= c.durationMs) return false;
+      // Avoid duplicating the start-lights GASPOL! banner with a redundant callout
+      if (this.goBannerTimer > 0 && c.text.toUpperCase().startsWith('GASPOL')) return false;
+      return true;
+    });
     if (active.length === 0) return;
 
-    // Show up to 3 most recent callouts stacked cleanly
-    const visible = active.slice(-3);
+    // Max 2 crisp callouts anchored at y = 18% so center windshield stays wide open!
+    const visible = active.slice(-2);
     for (let i = 0; i < visible.length; i++) {
       const c = visible[i]!;
-      const age = (now - c.createdAtMs) / Math.max(1, c.durationMs);
-      const popIn = age < 0.14 ? 0.55 + (age / 0.14) * 0.55 : age < 0.24 ? 1.1 - ((age - 0.14) / 0.1) * 0.1 : 1.0;
-      const alpha = age > 0.78 ? clamp((1 - age) / 0.22, 0, 1) : 1;
-      const floatY = h * 0.28 - i * 48 - age * 18;
-      const tilt = i % 2 === 0 ? -0.045 : 0.04;
+      const age = clamp((now - c.createdAtMs) / Math.max(1, c.durationMs), 0, 1);
+      const fadeIn = age < 0.12 ? age / 0.12 : 1;
+      const fadeOut = age > 0.74 ? clamp((1 - age) / 0.26, 0, 1) : 1;
+      const alpha = fadeIn * fadeOut;
+      const floatY = h * 0.18 + i * 32 - age * 10;
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate(w * 0.5, floatY);
-      ctx.rotate(tilt);
-      ctx.scale((c.scale ?? 1) * popIn, (c.scale ?? 1) * popIn);
-
-      ctx.font = `900 ${w < 640 ? 24 : 34}px ${FONT_DISPLAY}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      this.drawOutlinedText(ctx, c.text, 0, 0, c.color || GOLD, INK, 7);
+      ctx.font = `900 ${w < 640 ? 17 : 21}px ${FONT_SANS}`;
+      this.drawShadowText(ctx, c.text.toUpperCase(), w * 0.5, floatY, c.color || GOLD_BRIGHT, 12);
 
       if (c.subtext) {
-        ctx.font = `900 ${w < 640 ? 12 : 14}px ${FONT_BODY}`;
-        this.drawOutlinedText(ctx, c.subtext, 0, 24, '#ffffff', INK, 4);
+        ctx.font = `700 ${w < 640 ? 10 : 11.5}px ${FONT_SANS}`;
+        this.drawShadowText(ctx, c.subtext.toUpperCase(), w * 0.5, floatY + 17, TEXT_MUTED, 8);
       }
       ctx.restore();
     }
@@ -1257,25 +1360,24 @@ export class HudCanvas {
 
     const toast = active[active.length - 1]!;
     const age = (now - toast.createdAtMs) / Math.max(1, toast.durationMs);
-    const slideIn = age < 0.12 ? age / 0.12 : age > 0.85 ? (1 - age) / 0.15 : 1;
+    const slideIn = age < 0.12 ? age / 0.12 : age > 0.84 ? (1 - age) / 0.16 : 1;
     const eased = 1 - Math.pow(1 - clamp(slideIn, 0, 1), 3);
 
-    const cardW = compact ? 228 : 292;
-    const cardH = compact ? 64 : 74;
-    const pad = compact ? 12 : 18;
+    const cardW = compact ? 215 : 264;
+    const cardH = compact ? 54 : 62;
+    const pad = compact ? 12 : 20;
     const targetX = w - pad - cardW;
-    const x = targetX + (1 - eased) * (cardW + 30);
-    const y = compact ? 126 : 138;
+    const x = targetX + (1 - eased) * (cardW + 24);
+    const y = compact ? 84 : 96;
 
     ctx.save();
-    this.drawCard(ctx, x, y, cardW, cardH, 14, CREAM, INK, 3, 5);
+    this.drawGlassPanel(ctx, x, y, cardW, cardH, 12, 'rgba(10, 14, 24, 0.8)', BORDER_LIGHT, 1);
 
-    // Cropped portrait from drivers-sheet.jpg (4x2 grid)
     const avatarSize = cardH - 14;
     const ax = x + 8;
     const ay = y + 7;
     ctx.save();
-    this.roundRectPath(ctx, ax, ay, avatarSize, avatarSize, 10);
+    this.roundRectPath(ctx, ax, ay, avatarSize, avatarSize, 8);
     ctx.clip();
     if (this.driversSheetReady && this.driversSheet) {
       const idx = clamp(Math.floor(toast.portraitIndex), 0, 7);
@@ -1300,23 +1402,17 @@ export class HudCanvas {
     }
     ctx.restore();
 
-    this.roundRectPath(ctx, ax, ay, avatarSize, avatarSize, 10);
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = INK;
-    ctx.stroke();
-
-    // Driver name & Indonesian trash-talk quote
     const textX = ax + avatarSize + 10;
-    const textMaxW = cardW - avatarSize - 26;
+    const textMaxW = cardW - avatarSize - 24;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.font = `900 ${compact ? 12 : 13.5}px ${FONT_DISPLAY}`;
-    ctx.fillStyle = CHILI;
-    ctx.fillText(toast.driverName.toUpperCase(), textX, y + 10, textMaxW);
+    ctx.font = `800 ${compact ? 10.5 : 11.5}px ${FONT_SANS}`;
+    ctx.fillStyle = GOLD_BRIGHT;
+    ctx.fillText(toast.driverName.toUpperCase(), textX, y + 9, textMaxW);
 
-    ctx.font = `700 ${compact ? 11 : 12.5}px ${FONT_BODY}`;
-    ctx.fillStyle = INK;
-    this.drawWrappedText(ctx, `“${toast.quote}”`, textX, y + 29, textMaxW, compact ? 14 : 16, 2);
+    ctx.font = `600 ${compact ? 10.5 : 11.5}px ${FONT_SANS}`;
+    ctx.fillStyle = TEXT_MUTED;
+    this.drawWrappedText(ctx, `“${toast.quote}”`, textX, y + 25, textMaxW, compact ? 13 : 14.5, 2);
     ctx.restore();
   }
 
@@ -1349,136 +1445,184 @@ export class HudCanvas {
   }
 
   private drawWrongWay(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const flash = Math.sin(this.elapsedSec * 14) > -0.25;
-    if (!flash) return;
-
-    const bw = Math.min(w - 40, 340);
-    const bh = 54;
-    const bx = w * 0.5 - bw * 0.5;
-    const by = h * 0.34;
-    this.drawCard(ctx, bx, by, bw, bh, 14, GOLD, CHILI, 4, 6);
-    ctx.font = `900 22px ${FONT_DISPLAY}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    this.drawOutlinedText(ctx, '⚠️ PUTAR BALIK BANG! [R]', w * 0.5, by + bh * 0.5 + 1, CHILI, INK, 4);
-  }
-
-  private drawCountdown(
-    ctx: CanvasRenderingContext2D,
-    state: RaceRuntimeState,
-    w: number,
-    h: number,
-  ): void {
-    const sec = Math.ceil(state.countdownMs / 1000);
-    if (sec <= 0 || sec > 3) return;
-
-    const isSurabaya = state.circuit.id === 'surabaya-tunjungan';
-    const sublines: Record<number, string> = isSurabaya
-      ? { 3: 'SIAP REK!', 2: 'OJOK KENDOR!', 1: 'WANI?!' }
-      : { 3: 'SIAPIN MENTAL!', 2: 'KOPLING INJEK!', 1: 'SEIN KIRI...' };
-
-    const fracInSec = 1 - ((state.countdownMs % 1000) || 1000) / 1000;
-    const scale = 1.45 - Math.min(1, fracInSec * 3.5) * 0.45;
-    const numColor = sec === 3 ? GOLD : sec === 2 ? '#fb923c' : CHILI;
+    const flash = 0.55 + 0.45 * Math.sin(this.elapsedSec * 12);
+    const bw = Math.min(w - 40, 270);
+    const bh = 40;
+    const bx = (w - bw) * 0.5;
+    const by = h * 0.25;
 
     ctx.save();
-    ctx.translate(w * 0.5, h * 0.4);
-    ctx.scale(scale, scale);
-
-    this.drawComicStarburst(ctx, 0, -6, 92, 62, 12, CREAM, INK);
-
+    ctx.globalAlpha = flash;
+    this.drawGlassPanel(ctx, bx, by, bw, bh, 10, 'rgba(153, 27, 27, 0.85)', CORAL, 1.5);
+    ctx.font = `800 15px ${FONT_SANS}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 94px ${FONT_DISPLAY}`;
-    this.drawOutlinedText(ctx, `${sec}`, 0, -10, numColor, INK, 10);
-
-    ctx.font = `900 28px ${FONT_DISPLAY}`;
-    this.drawOutlinedText(ctx, sublines[sec] ?? '', 0, 74, '#ffffff', INK, 6);
+    ctx.fillStyle = TEXT_WHITE;
+    ctx.fillText('PUTAR BALIK · TEKAN [R]', w * 0.5, by + bh * 0.5 + 0.5);
     ctx.restore();
   }
 
-  private drawGoSplash(
+  private drawStartLightGantry(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    litCount: number,
+    mode: 'red' | 'amber' | 'green',
+  ): void {
+    const gantryW = 148;
+    const gantryH = 44;
+    this.drawGlassPanel(
+      ctx,
+      cx - gantryW * 0.5,
+      cy - gantryH * 0.5,
+      gantryW,
+      gantryH,
+      22,
+      'rgba(8, 12, 22, 0.84)',
+      BORDER_LIGHT,
+      1,
+    );
+
+    const spacing = 42;
+    for (let i = 0; i < 3; i++) {
+      const lx = cx + (i - 1) * spacing;
+      const isLit = i < litCount;
+      const lensCol =
+        mode === 'green'
+          ? EMERALD
+          : mode === 'amber'
+            ? GOLD
+            : i === 0
+              ? '#EF4444'
+              : i === 1
+                ? '#F97316'
+                : GOLD;
+
+      ctx.save();
+      if (isLit) {
+        ctx.shadowColor = lensCol;
+        ctx.shadowBlur = 18;
+      }
+      ctx.beginPath();
+      ctx.arc(lx, cy, 11.5, 0, Math.PI * 2);
+      ctx.fillStyle = isLit ? lensCol : 'rgba(255, 255, 255, 0.08)';
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = isLit ? 'rgba(255, 255, 255, 0.65)' : 'rgba(255, 255, 255, 0.14)';
+      ctx.stroke();
+
+      if (isLit) {
+        ctx.beginPath();
+        ctx.arc(lx - 3, cy - 3, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawCountdownLights(
+    ctx: CanvasRenderingContext2D,
+    state: RaceRuntimeState,
+    player: VehicleSimState,
+    w: number,
+    h: number,
+  ): void {
+    const sec = Math.ceil(state.countdownMs / 900);
+    if (sec <= 0 || sec > 3) return;
+
+    const cx = w * 0.5;
+    const gantryY = h * 0.24;
+    const litCount = sec === 3 ? 1 : sec === 2 ? 2 : 3;
+    const mode: 'red' | 'amber' = sec === 1 ? 'amber' : 'red';
+
+    this.drawStartLightGantry(ctx, cx, gantryY, litCount, mode);
+
+    // Smooth scale-in numeral
+    const pop = 1.24 - Math.min(1, this.countdownPopAge * 4.5) * 0.24;
+    const numColor = sec === 3 ? '#F87171' : sec === 2 ? '#FB923C' : GOLD_BRIGHT;
+
+    ctx.save();
+    ctx.translate(cx, gantryY + 62);
+    ctx.scale(pop, pop);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${w < 640 ? 52 : 66}px ${FONT_SANS}`;
+    this.drawShadowText(ctx, `${sec}`, 0, 0, numColor, 18);
+    ctx.restore();
+
+    // Launch boost hint pill
+    const revving = (player.throttle ?? 0) > 0.35;
+    const hintText = revving ? 'RPM SIAP · TAHAN GAS!' : 'Tahan [W] untuk Launch Boost';
+    ctx.font = `700 11.5px ${FONT_SANS}`;
+    const hintW = ctx.measureText(hintText).width + 24;
+    const hintY = gantryY + 104;
+    this.drawGlassPanel(
+      ctx,
+      cx - hintW * 0.5,
+      hintY,
+      hintW,
+      24,
+      12,
+      revving ? 'rgba(34, 197, 94, 0.22)' : GLASS_BG,
+      revving ? 'rgba(34, 197, 94, 0.58)' : BORDER_LIGHT,
+      1,
+    );
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = revving ? '#86EFAC' : TEXT_MUTED;
+    ctx.fillText(hintText, cx, hintY + 12.5);
+  }
+
+  private drawGoLights(
     ctx: CanvasRenderingContext2D,
     circuitId: CircuitId,
     w: number,
     h: number,
     remaining01: number,
   ): void {
-    const label = circuitId === 'surabaya-tunjungan' ? 'GASPOL REK!!' : 'GASPOL!!';
+    const label = circuitId === 'surabaya-tunjungan' ? 'GASPOL REK!' : 'GASPOL!';
     const progress = 1 - remaining01;
-    const scale = progress < 0.2 ? 0.6 + (progress / 0.2) * 0.65 : 1.25 - (progress - 0.2) * 0.25;
-    const alpha = remaining01 < 0.25 ? remaining01 / 0.25 : 1;
+    const scale = progress < 0.18 ? 0.82 + (progress / 0.18) * 0.24 : 1.06 - (progress - 0.18) * 0.08;
+    const alpha = remaining01 < 0.3 ? clamp(remaining01 / 0.3, 0, 1) : 1;
+    const cx = w * 0.5;
+    const gantryY = h * 0.24;
 
     ctx.save();
-    ctx.globalAlpha = clamp(alpha, 0, 1);
-    ctx.translate(w * 0.5, h * 0.38);
-    ctx.rotate(-0.06);
+    ctx.globalAlpha = alpha;
+    this.drawStartLightGantry(ctx, cx, gantryY, 3, 'green');
+
+    ctx.translate(cx, gantryY + 62);
     ctx.scale(scale, scale);
-
-    this.drawComicStarburst(ctx, 0, 0, 150, 96, 14, GOLD, INK);
-
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 ${w < 640 ? 48 : 74}px ${FONT_DISPLAY}`;
-    this.drawOutlinedText(ctx, label, 0, 4, '#ffffff', INK, 10);
+    ctx.font = `900 italic ${w < 640 ? 40 : 56}px ${FONT_SANS}`;
+    this.drawShadowText(ctx, label, 0, 0, '#4ADE80', 22);
     ctx.restore();
   }
 
-  private drawFinishSplash(
+  private drawFinishBanner(
     ctx: CanvasRenderingContext2D,
     player: VehicleSimState,
     w: number,
     h: number,
   ): void {
-    const pulse = 1 + Math.sin(this.elapsedSec * 7) * 0.04;
+    const cx = w * 0.5;
+    const cy = h * 0.28;
+    const bw = Math.min(w - 40, 340);
+    const bh = 86;
+
     ctx.save();
-    ctx.translate(w * 0.5, h * 0.36);
-    ctx.rotate(-0.04);
-    ctx.scale(pulse, pulse);
-
-    this.drawComicStarburst(ctx, 0, 0, 165, 108, 16, GOLD, INK);
-
+    this.drawGlassPanel(ctx, cx - bw * 0.5, cy - bh * 0.5, bw, bh, 16, 'rgba(10, 14, 24, 0.84)', GOLD, 1.4);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 ${w < 640 ? 44 : 66}px ${FONT_DISPLAY}`;
-    this.drawOutlinedText(
-      ctx,
-      player.rank === 1 ? 'JUARA #1!!' : `FINIS #${player.rank}!`,
-      0,
-      -6,
-      '#ffffff',
-      INK,
-      10,
-    );
-    ctx.font = `900 22px ${FONT_DISPLAY}`;
-    this.drawOutlinedText(ctx, formatRaceTime(player.finishTimeMs), 0, 46, GOLD, INK, 5);
-    ctx.restore();
-  }
+    ctx.font = `900 italic ${w < 640 ? 30 : 38}px ${FONT_SANS}`;
+    ctx.fillStyle = player.rank === 1 ? GOLD_BRIGHT : TEXT_WHITE;
+    ctx.fillText(player.rank === 1 ? 'JUARA #1' : `FINIS #${player.rank}`, cx, cy - 11);
 
-  private drawComicStarburst(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    outerR: number,
-    innerR: number,
-    points: number,
-    fill: string,
-    stroke: string,
-  ): void {
-    ctx.beginPath();
-    for (let i = 0; i < points * 2; i++) {
-      const r = i % 2 === 0 ? outerR : innerR;
-      const ang = (i * Math.PI) / points + this.elapsedSec * 0.35;
-      const px = cx + Math.cos(ang) * r;
-      const py = cy + Math.sin(ang) * r;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fillStyle = fill;
-    ctx.fill();
-    ctx.lineWidth = 4.5;
-    ctx.strokeStyle = stroke;
-    ctx.stroke();
+    ctx.font = `700 17px ${FONT_MONO}`;
+    ctx.fillStyle = CYAN;
+    ctx.fillText(formatRaceTime(player.finishTimeMs), cx, cy + 22);
+    ctx.restore();
   }
 }

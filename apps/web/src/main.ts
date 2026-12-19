@@ -26,8 +26,10 @@ class BrumApp {
   private rafId: number | null = null;
   private lastFrameMs = 0;
   private inputSeq = 0;
+  private previewReqSeq = 0;
+  private startingRace = false;
 
-  // Current active race launch parameters for instant Restart
+  // Current active launch parameters for instant Restart & Preview sync
   private activeCircuitId: CircuitId;
   private activeVehicleId: VehicleId;
   private activeWeatherId: WeatherId;
@@ -86,11 +88,14 @@ class BrumApp {
     this.hud = new HudCanvas(this.hudCanvasEl);
     this.menu = new MenuUI(this.uiRoot, this.store, {
       onStartRace: (circuitId, vehicleId, weatherId) => {
-        void this.startRace(circuitId, vehicleId, weatherId);
+        void this.startRace(circuitId, vehicleId, weatherId, false);
+      },
+      onPreviewChanged: (circuitId, vehicleId, weatherId) => {
+        void this.syncPreview(circuitId, vehicleId, weatherId);
       },
       onResumeRace: () => this.resumeRace(),
       onRestartRace: () => {
-        void this.startRace(this.activeCircuitId, this.activeVehicleId, this.activeWeatherId);
+        void this.startRace(this.activeCircuitId, this.activeVehicleId, this.activeWeatherId, true);
       },
       onReturnToTitle: () => this.returnToTitle(),
       onSettingsChanged: (settings) => this.applySettings(settings),
@@ -109,83 +114,177 @@ class BrumApp {
   }
 
   public async boot(): Promise<void> {
-    this.menu.showLoading(15, 'Memanaskan mesin Bajaj BBG & Rapier WASM...');
+    const profile = this.store.getProfile();
+    this.menu.showLoading(25, 'Menyiapkan lintasan & mesin fisika...');
     try {
-      await this.engine.init();
-      this.menu.showLoading(75, 'Menyiapkan diorama pop-up Jakarta & Surabaya...');
-      await new Promise((resolve) => window.setTimeout(resolve, 120));
-      this.menu.showLoading(100, 'Siap GASPOL!!');
-      await new Promise((resolve) => window.setTimeout(resolve, 140));
+      const ghostFrames = profile.settings.ghostOn
+        ? this.store.loadGhost(profile.selectedCircuit)
+        : null;
+
+      const state = await this.engine.setupPreview({
+        circuitId: profile.selectedCircuit,
+        vehicleId: profile.selectedVehicle,
+        weatherId: profile.selectedWeather,
+        ghostFrames,
+      });
+
+      this.menu.showLoading(75, 'Memuat kota 3D & pencahayaan...');
+      this.renderer.loadCircuit(state.circuit, state.spline, profile.selectedWeather);
+      this.renderer.setQuality(profile.settings.quality);
+      this.handleResize();
+
+      // Paint the live 3D showroom frame immediately before revealing the transparent menu
+      this.renderer.render(state, 1 / 60);
     } catch (err) {
       console.error('Brum init warning:', err);
     }
 
+    this.hud.clear();
     this.menu.hideLoading();
     this.mode = 'menu';
+    this.engine.setPaused(false);
     this.menu.showTitle();
+    this.startLoop();
+  }
+
+  private async syncPreview(
+    circuitId: CircuitId,
+    vehicleId: VehicleId,
+    weatherId: WeatherId,
+  ): Promise<void> {
+    const reqId = ++this.previewReqSeq;
+    this.activeCircuitId = circuitId;
+    this.activeVehicleId = vehicleId;
+    this.activeWeatherId = weatherId;
+
+    const profile = this.store.getProfile();
+    const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId) : null;
+
+    try {
+      const state = await this.engine.setupPreview({
+        circuitId,
+        vehicleId,
+        weatherId,
+        ghostFrames,
+      });
+
+      if (reqId !== this.previewReqSeq || this.mode !== 'menu') return;
+
+      if (this.renderer.getLoadedCircuitId() !== circuitId) {
+        this.renderer.loadCircuit(state.circuit, state.spline, weatherId);
+        this.renderer.setQuality(profile.settings.quality);
+        this.handleResize();
+      } else {
+        this.renderer.setWeather(weatherId);
+      }
+
+      this.engine.setPaused(false);
+      this.startLoop();
+    } catch (err) {
+      console.error('Brum preview sync error:', err);
+    }
   }
 
   private async startRace(
     circuitId: CircuitId,
     vehicleId: VehicleId,
     weatherId: WeatherId,
+    forceFullRestart = false,
   ): Promise<void> {
-    this.stopLoop();
-    this.audio.unlock();
-    this.audio.stopMusic();
-    this.audio.setPaused(false);
+    if (this.startingRace) return;
+    this.startingRace = true;
 
-    this.activeCircuitId = circuitId;
-    this.activeVehicleId = vehicleId;
-    this.activeWeatherId = weatherId;
+    try {
+      this.audio.unlock();
+      this.audio.stopMusic();
+      this.audio.setPaused(false);
 
-    this.mode = 'loading';
-    this.menu.hideAllMenus();
-    this.menu.setRacingTouchActive(false);
-    this.hud.clear();
-    this.menu.showLoading(
-      25,
-      circuitId === 'jakarta-scbd'
-        ? 'Membuka jalur Busway Sudirman & Bundaran HI...'
-        : 'Menabur kelopak Tabebuya di Jalan Tunjungan...',
-    );
+      this.activeCircuitId = circuitId;
+      this.activeVehicleId = vehicleId;
+      this.activeWeatherId = weatherId;
 
-    // Reset race telemetry trackers
-    this.raceMaxStuntCombo = 0;
-    this.raceItemHits = 0;
-    this.raceSpin360Takedowns = 0;
-    this.seenCombatEventIds.clear();
-    this.finishDelaySec = 0;
-    this.resultsRecorded = false;
-    this.clearPendingEdges();
+      // Reset race telemetry trackers
+      this.raceMaxStuntCombo = 0;
+      this.raceItemHits = 0;
+      this.raceSpin360Takedowns = 0;
+      this.seenCombatEventIds.clear();
+      this.finishDelaySec = 0;
+      this.resultsRecorded = false;
+      this.clearPendingEdges();
 
-    const profile = this.store.getProfile();
-    const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId) : null;
+      const profile = this.store.getProfile();
+      const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId) : null;
 
-    await this.engine.startRace({
-      circuitId,
-      vehicleId,
-      weatherId,
-      ghostFrames,
-    });
-    this.menu.showLoading(70, 'Melipat gedung diorama & menyalakan lampu kota...');
+      const curState = this.engine.getState();
+      const curPlayer = curState ? curState.racers[curState.playerIndex] : null;
+      const canSeamlessStart =
+        !forceFullRestart &&
+        this.mode === 'menu' &&
+        this.renderer.getLoadedCircuitId() === circuitId &&
+        curState?.phase === 'preview' &&
+        curState.circuit.id === circuitId &&
+        curPlayer?.vehicleId === vehicleId;
 
-    const state = this.engine.getState();
-    if (state) {
-      this.renderer.loadCircuit(state.circuit, state.spline, weatherId);
-      this.renderer.setQuality(profile.settings.quality);
-      this.handleResize();
+      if (canSeamlessStart) {
+        // 0ms instant transition straight from the live 3D street showroom into 3-2-1-GO!
+        curState.weatherId = weatherId;
+        this.menu.hideAllMenus(true);
+        this.hud.clear();
+        this.engine.beginCountdownFromPreview(ghostFrames);
+        this.renderer.setWeather(weatherId);
+        this.audio.startEngine(vehicleId);
+        this.mode = 'racing';
+        this.menu.setRacingTouchActive(true);
+        this.engine.setPaused(false);
+        this.lastFrameMs = performance.now();
+        this.startLoop();
+        return;
+      }
+
+      // Full race setup (Restart or circuit switched right before launch)
+      const needsCircuitLoad = this.renderer.getLoadedCircuitId() !== circuitId;
+      this.mode = 'loading';
+      this.menu.hideAllMenus(false);
+      this.menu.setRacingTouchActive(false);
+      this.hud.clear();
+
+      if (needsCircuitLoad) {
+        this.menu.showLoading(
+          35,
+          circuitId === 'jakarta-scbd'
+            ? 'Menuju Jakarta SCBD – Bundaran HI...'
+            : 'Menuju Surabaya Jl. Tunjungan...',
+        );
+      }
+
+      await this.engine.startRace({
+        circuitId,
+        vehicleId,
+        weatherId,
+        ghostFrames,
+      });
+
+      const state = this.engine.getState();
+      if (state) {
+        if (this.renderer.getLoadedCircuitId() !== circuitId) {
+          this.renderer.loadCircuit(state.circuit, state.spline, weatherId);
+          this.renderer.setQuality(profile.settings.quality);
+          this.handleResize();
+        } else {
+          this.renderer.setWeather(weatherId);
+        }
+      }
+
+      this.audio.startEngine(vehicleId);
+      this.menu.hideLoading();
+      this.mode = 'racing';
+      this.menu.setRacingTouchActive(true);
+      this.engine.setPaused(false);
+      this.lastFrameMs = performance.now();
+      this.startLoop();
+    } finally {
+      this.startingRace = false;
     }
-
-    this.audio.startEngine(vehicleId);
-    this.menu.showLoading(100, 'Lampu start menyala — SIAP GASPOL!!');
-    await new Promise((resolve) => window.setTimeout(resolve, 90));
-
-    this.menu.hideLoading();
-    this.mode = 'racing';
-    this.menu.setRacingTouchActive(true);
-    this.engine.setPaused(false);
-    this.startLoop();
   }
 
   private pauseRace(): void {
@@ -201,7 +300,7 @@ class BrumApp {
   private resumeRace(): void {
     if (this.mode !== 'paused') return;
     this.mode = 'racing';
-    this.menu.hideAllMenus();
+    this.menu.hideAllMenus(false);
     this.menu.setRacingTouchActive(true);
     this.engine.setPaused(false);
     this.audio.setPaused(false);
@@ -209,15 +308,16 @@ class BrumApp {
   }
 
   private returnToTitle(): void {
-    this.stopLoop();
     this.audio.stopMusic();
     this.audio.stopEngine();
     this.audio.setPaused(false);
-    this.engine.setPaused(true);
     this.menu.setRacingTouchActive(false);
     this.hud.clear();
     this.mode = 'menu';
     this.menu.showTitle();
+
+    const p = this.store.getProfile();
+    void this.syncPreview(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
   }
 
   private applySettings(settings: UserSettings): void {
@@ -241,22 +341,27 @@ class BrumApp {
     this.rafId = window.requestAnimationFrame(tick);
   }
 
-  private stopLoop(): void {
-    if (this.rafId !== null) {
-      window.cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
-  }
-
   private onFrame(dt: number): void {
-    if (this.mode === 'menu' || this.mode === 'loading') return;
+    if (this.mode === 'loading') return;
 
     this.pollGamepad();
+
+    // Live 3D showroom preview loop while on Title / Garage / Leaderboard menus
+    if (this.mode === 'menu') {
+      const prevState = this.engine.getState();
+      if (prevState) {
+        const state = this.engine.step(dt);
+        // Keep preview completely silent until player clicks Start or Basuri
+        state.audioCues.length = 0;
+        this.renderer.render(state, dt);
+      }
+      return;
+    }
 
     let state: RaceRuntimeState | null = this.engine.getState();
 
     if (this.mode === 'racing' || this.mode === 'finishing') {
-      // Drain any out-of-band cues (e.g. H Basuri horn pressed between frames) before step() clears audioCues
+      // Drain out-of-band cues (e.g. H Basuri horn pressed between frames) before step() clears audioCues
       this.drainAudioCues(state);
 
       const input = this.buildVehicleInput();
@@ -286,10 +391,10 @@ class BrumApp {
         }
       }
 
-      this.audio.updateEngine(player, dt, state.phase === 'racing');
+      // Update continuous engine + weather ambience (soft idle during countdown, full audio when racing)
+      this.audio.updateEngine(player, dt, state.phase === 'racing', state.weatherId);
 
-      // Detect finish transition -> 1.45s celebratory podium flyover -> Results screen!
-      // (RaceEngine emits 'race-finish' cue automatically on finish)
+      // Detect finish transition -> 1.45s celebratory podium flyover -> Results screen
       if (state.phase === 'finished' && this.mode === 'racing') {
         this.mode = 'finishing';
         this.finishDelaySec = 1.45;
@@ -320,7 +425,7 @@ class BrumApp {
 
     if (!state) return;
 
-    // Render 3D scene (keep smooth orbit running in finishing/results/paused background!)
+    // Render 3D scene (keep smooth orbit running in finishing/results; crisp frame in pause)
     this.renderer.render(state, this.mode === 'paused' ? 0 : dt);
 
     // Render 60 FPS 2D Canvas HUD when actively racing or in finish celebration
@@ -466,6 +571,20 @@ class BrumApp {
         e.preventDefault();
       }
 
+      // Instant 1-keypress race start from the live Title overlay (Enter or Space)
+      if (
+        this.mode === 'menu' &&
+        this.menu.getActiveModal() === 'title' &&
+        (e.code === 'Enter' || e.code === 'Space') &&
+        !e.repeat
+      ) {
+        e.preventDefault();
+        const p = this.store.getProfile();
+        this.audio.playCue({ kind: 'drift-stage-3', intensity: 0.9 });
+        void this.startRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather, false);
+        return;
+      }
+
       // Pause / Escape handling
       if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
         if (this.mode === 'racing') {
@@ -489,6 +608,7 @@ class BrumApp {
         const next = !(cur.sfxOn || cur.musicOn);
         const updated = this.store.updateSettings({ sfxOn: next, musicOn: next });
         this.applySettings(updated);
+        this.menu.refreshTitleIfActive();
         this.menu.showToast(next ? '🔊 Audio AKTIF' : '🔇 Audio BISU');
         return;
       }
@@ -517,10 +637,10 @@ class BrumApp {
         this.pendingReset = true;
       } else if (e.code === 'KeyC') {
         const nextCam = this.renderer.cycleCameraMode();
-        this.menu.showToast(`🎥 Kamera: ${nextCam.toUpperCase()}`);
+        this.menu.showToast(`Kamera: ${nextCam.toUpperCase()}`);
       } else if (e.code === 'KeyV') {
         const nextCam = this.renderer.toggleCinematicCamera();
-        this.menu.showToast(`🎬 Kamera: ${nextCam.toUpperCase()}`);
+        this.menu.showToast(`Kamera: ${nextCam.toUpperCase()}`);
       }
     });
 
@@ -549,8 +669,16 @@ class BrumApp {
     const justPressed = (idx: number): boolean =>
       pressed(idx) && !this.prevGamepadButtons[idx];
 
+    if (this.mode === 'menu' && this.menu.getActiveModal() === 'title') {
+      if (justPressed(0) || justPressed(9)) {
+        const p = this.store.getProfile();
+        this.audio.unlock();
+        this.audio.playCue({ kind: 'drift-stage-3', intensity: 0.9 });
+        void this.startRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather, false);
+      }
+    }
+
     if (justPressed(9)) {
-      // Start button -> Pause / Resume
       if (this.mode === 'racing') this.pauseRace();
       else if (this.mode === 'paused') this.resumeRace();
     }
@@ -558,7 +686,6 @@ class BrumApp {
     if (this.mode === 'racing') {
       const now = performance.now();
       if (justPressed(5) || justPressed(2)) {
-        // RB or X -> Hop / Drift / Double-tap 360
         this.pendingHop = true;
         if (now - this.lastSpaceTapMs <= 300) {
           this.pendingSpin360 = true;
@@ -568,20 +695,16 @@ class BrumApp {
         }
       }
       if (justPressed(4) || justPressed(3)) {
-        // LB or Y -> Drift Boost / Nitro / Shockwave
         this.pendingDriftBoost = true;
         this.pendingNitro = true;
       }
       if (justPressed(0)) {
-        // A -> Item
         this.pendingItem = true;
       }
       if (justPressed(1)) {
-        // B -> Klakson Basuri
         this.engine.triggerPlayerHorn();
       }
       if (justPressed(8)) {
-        // Back / Select -> Reset
         this.pendingReset = true;
       }
     }
@@ -641,10 +764,10 @@ async function bootstrap(): Promise<void> {
     if (uiRoot) {
       uiRoot.innerHTML = `
         <div class="loading-overlay">
-          <div class="paper-card loading-card">
-            <h1 class="loading-logo">BRUM!</h1>
+          <div class="glass-panel loading-card">
+            <h1 class="loading-logo">BRUM</h1>
             <p class="loading-tip">Maaf, browser belum mengaktifkan WebGL2 atau terjadi galat inisialisasi.</p>
-            <code style="font-size:0.78rem;display:block;word-break:break-word;">${String(err)}</code>
+            <code style="font-size:0.74rem;display:block;word-break:break-word;color:#94a3b8;">${String(err)}</code>
           </div>
         </div>
       `;

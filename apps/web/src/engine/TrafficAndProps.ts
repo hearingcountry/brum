@@ -318,6 +318,43 @@ export class TrafficAndPropsManager {
     }
   }
 
+  /**
+   * Gently cruise ambient city NPC traffic during Live 3D Preview & Countdown so
+   * Jakarta SCBD / Surabaya Tunjungan streets feel alive without clipping the stationary grid.
+   */
+  public stepAmbientTraffic(
+    dt: number,
+    circuit: CircuitDef,
+    spline: TrackSpline,
+    elapsedMs: number,
+  ): void {
+    for (let i = 0; i < this.npcTraffic.length; i++) {
+      const npc = this.npcTraffic[i]!;
+      npc.splineS = spline.wrapS(npc.splineS + npc.speedMs * 0.65 * npc.direction * dt);
+      const smp = spline.sample(npc.splineS);
+      let lat = npc.lateralX;
+      if (npc.kind === 'ojol-npc') {
+        lat += Math.sin(elapsedMs * 0.0014 + i * 2.1) * 0.015;
+      }
+
+      // Keep cruising traffic cleanly in outer lanes while passing the parked starting grid
+      const distFromStart = spline.deltaS(0, npc.splineS);
+      if (distFromStart > -52 && distFromStart < 18 && Math.abs(lat) < 5.4) {
+        const targetOuter = lat >= 0 ? 5.8 : -5.8;
+        lat += (targetOuter - lat) * Math.min(1, dt * 4.0);
+      }
+
+      const maxLat = Math.max(2.5, smp.halfWidth - 2.0);
+      npc.lateralX = Math.max(-maxLat, Math.min(maxLat, lat));
+      const ground = sampleGroundHeight(npc.splineS, npc.lateralX, circuit, spline);
+      const wp = spline.worldPos(npc.splineS, npc.lateralX, 0);
+      npc.pos.x = wp.x;
+      npc.pos.y = ground.height;
+      npc.pos.z = wp.z;
+      npc.yaw = smp.yaw;
+    }
+  }
+
   public step(
     dt: number,
     racers: VehicleSimState[],
@@ -561,10 +598,10 @@ export class TrafficAndPropsManager {
           continue;
         }
 
-        // Near-Miss check: passing within 2.4m clearance at > 32 m/s -> SELIP MAUT!!
+        // Near-Miss check: passing within 2.4m clearance at > 26 m/s (~94 km/h) -> SELIP MAUT!!
         const clearanceLat = absDLat - hitHalfW;
         if (
-          racer.speedMs > 32 &&
+          racer.speedMs > 26 &&
           absDs < hitHalfL + 1.4 &&
           clearanceLat >= 0 &&
           clearanceLat <= 2.4

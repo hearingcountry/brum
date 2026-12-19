@@ -7,7 +7,9 @@ import {
   createBillboardSliceTexture,
   createPaperMaterial,
   createSignTexture,
+  createSkyscraperFacadeTexture,
   getPaperGrainTexture,
+  isSharedTexture,
 } from '../materials/paperMaterials';
 import {
   buildSlottedCrossTree,
@@ -54,48 +56,66 @@ function buildTrackClearanceChecker(spline: TrackSpline): (x: number, z: number,
 }
 
 /**
- * Procedural matte cardstock diorama base texture with subtle dusk paper city-block grid.
+ * Procedural realistic Jakarta urban city terrain texture (warm concrete plazas, subtle sidewalk blocks,
+ * tarmac access lanes, and tropical park grass patches — zero board-game fold lines!).
  */
 function createDioramaGroundTexture(): THREE.CanvasTexture {
-  const size = 512;
+  const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#4A4159';
+    const rand = seededRandom(20260419);
+    // Warm sunlit urban concrete base
+    ctx.fillStyle = '#6A6D70';
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle folded-cardstock city block patches
-    const tones = ['#534963', '#443B54', '#5B506B', '#4B445C'];
-    const cell = 64;
+    const cell = 128;
+    const urbanBlocks = ['#737678', '#666A6F', '#7B7973', '#60646B', '#6E7275'];
     for (let y = 0; y < size; y += cell) {
       for (let x = 0; x < size; x += cell) {
-        ctx.fillStyle = tones[((x / cell) * 3 + (y / cell) * 5) % tones.length]!;
-        ctx.fillRect(x + 3, y + 3, cell - 6, cell - 6);
+        const bx = x / cell;
+        const by = y / cell;
+        const isPark = (bx + by * 3) % 5 === 0;
+        if (isPark) {
+          // Landscaped tropical park lawn with concrete walkway border
+          ctx.fillStyle = '#82807A';
+          ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
+          ctx.fillStyle = '#4B7847';
+          ctx.fillRect(x + 12, y + 12, cell - 24, cell - 24);
+          ctx.fillStyle = '#5A8B52';
+          ctx.fillRect(x + 20, y + 20, cell - 40, cell - 40);
+        } else {
+          // Sunlit concrete plaza block with subtle sidewalk trim
+          ctx.fillStyle = '#87857E';
+          ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
+          ctx.fillStyle = urbanBlocks[(bx * 3 + by * 5) % urbanBlocks.length]!;
+          ctx.fillRect(x + 9, y + 9, cell - 18, cell - 18);
+
+          // Subtle architectural plaza tile lines inside block
+          ctx.strokeStyle = 'rgba(255, 250, 240, 0.06)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 24, y + 24, cell - 48, cell - 48);
+        }
       }
     }
 
-    // Crisp papercraft fold grid seams
-    ctx.strokeStyle = 'rgba(26, 20, 38, 0.42)';
-    ctx.lineWidth = 2;
-    for (let p = 0; p <= size; p += cell) {
-      ctx.beginPath();
-      ctx.moveTo(p, 0);
-      ctx.lineTo(p, size);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, p);
-      ctx.lineTo(size, p);
-      ctx.stroke();
+    // Subtle organic surface micro-variation across concrete & grass
+    for (let i = 0; i < 3200; i++) {
+      const gx = rand() * size;
+      const gy = rand() * size;
+      const r = 1.5 + rand() * 3.5;
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 252, 244, 0.03)' : 'rgba(20, 22, 26, 0.04)';
+      ctx.fillRect(gx, gy, r, r);
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(14, 15);
-  tex.anisotropy = 4;
+  tex.repeat.set(12, 13);
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   return tex;
 }
@@ -149,7 +169,9 @@ function buildDioramaGround(spline: TrackSpline): THREE.Mesh {
   const groundTex = createDioramaGroundTexture();
   const mat = createPaperMaterial('#FFFFFF', {
     map: groundTex,
-    roughness: 0.96,
+    roughness: 0.88,
+    metalness: 0.02,
+    envMapIntensity: 0.36,
     flatShading: false,
   });
 
@@ -225,7 +247,27 @@ function buildNanoBananaBillboard(
 }
 
 /**
- * Helper to create a folded-cardstock skyscraper with metallic-acetate foil window bands.
+ * Scales BoxGeometry side UVs proportionally to real-world meters so architectural glass windows
+ * maintain realistic ~3.6m floor heights on every skyscraper without duplicating GPU textures.
+ */
+function scaleTowerBoxUVs(geom: THREE.BoxGeometry, w: number, h: number, d: number): void {
+  const uv = geom.getAttribute('uv');
+  const norm = geom.getAttribute('normal');
+  const tileW = 24; // 8 window bays ~ 24m
+  const tileH = 42; // 12 stories ~ 42m
+  for (let i = 0; i < uv.count; i++) {
+    const nx = Math.abs(norm.getX(i));
+    const ny = Math.abs(norm.getY(i));
+    if (ny > 0.5) continue;
+    const faceWidth = nx > 0.5 ? d : w;
+    uv.setXY(i, uv.getX(i) * (faceWidth / tileW), uv.getY(i) * (h / tileH));
+  }
+  uv.needsUpdate = true;
+}
+
+/**
+ * Helper to create a realistic Jakarta SCBD glass curtain-wall skyscraper with reflective sky glass,
+ * aluminum mullions, warm illuminated interior offices, rooftop parapet & mechanical penthouse.
  */
 function buildFoilTower(
   w: number,
@@ -233,30 +275,74 @@ function buildFoilTower(
   d: number,
   wallColor: string,
   foilColor: string,
-  shadowTint: string,
+  _shadowTint: string,
   bands: number = 6,
 ): THREE.Group {
   const g = new THREE.Group();
-  const bodyGeom = new THREE.BoxGeometry(w, h, d);
-  bodyGeom.translate(0, h * 0.5, 0);
-  const body = createBakedToonMesh(bodyGeom, wallColor, shadowTint);
-  addPaperCutEdge(body, '#1A1629', 0.42);
-  g.add(body);
 
-  const foilMat = createPaperMaterial(foilColor, {
-    foil: true,
-    emissive: foilColor,
-    emissiveIntensity: 0.16,
+  // Derive deterministic cached glass curtain-wall variant from tower colors
+  const tintCol = new THREE.Color(foilColor).lerp(new THREE.Color('#2F5B78'), 0.48);
+  const frameCol = new THREE.Color(wallColor).lerp(new THREE.Color('#B8C2CE'), 0.45);
+  const variantSeed = (bands % 4) + 1;
+  const facade = createSkyscraperFacadeTexture(
+    `#${tintCol.getHexString()}`,
+    `#${frameCol.getHexString()}`,
+    0.32,
+    variantSeed,
+  );
+
+  const glassFacadeMat = createPaperMaterial('#FFFFFF', {
+    map: facade.map,
+    emissive: '#FFE8BA',
+    emissiveMap: facade.emissiveMap,
+    emissiveIntensity: 0.58,
+    roughness: 0.18,
+    metalness: 0.55,
+    envMapIntensity: 1.35,
   });
 
-  const bandH = Math.max(1.2, (h * 0.52) / bands);
-  const bandGeom = new THREE.BoxGeometry(w + 0.35, bandH, d + 0.35);
-  for (let i = 0; i < bands; i++) {
-    const y = h * 0.14 + ((i + 0.5) / bands) * (h * 0.78);
-    const band = new THREE.Mesh(bandGeom, foilMat);
-    band.position.y = y;
-    g.add(band);
+  const roofMat = createPaperMaterial(wallColor, {
+    roughness: 0.78,
+    metalness: 0.08,
+    envMapIntensity: 0.5,
+  });
+
+  const bodyGeom = new THREE.BoxGeometry(w, h, d);
+  bodyGeom.translate(0, h * 0.5, 0);
+  scaleTowerBoxUVs(bodyGeom, w, h, d);
+
+  const body = new THREE.Mesh(bodyGeom, [
+    glassFacadeMat,
+    glassFacadeMat,
+    roofMat,
+    roofMat,
+    glassFacadeMat,
+    glassFacadeMat,
+  ]);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  // Architectural corner structural piers / stone framing mullions
+  const pierW = Math.min(1.4, w * 0.09);
+  const pierGeom = new THREE.BoxGeometry(pierW, h + 0.4, pierW);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const pier = new THREE.Mesh(pierGeom, roofMat);
+      pier.position.set(sx * (w * 0.5 - pierW * 0.35), h * 0.5, sz * (d * 0.5 - pierW * 0.35));
+      g.add(pier);
+    }
   }
+
+  // Rooftop parapet trim + recessed mechanical penthouse
+  const parapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 1.1, d + 0.5), roofMat);
+  parapet.position.y = h + 0.55;
+  g.add(parapet);
+
+  const mech = new THREE.Mesh(new THREE.BoxGeometry(w * 0.54, 3.2, d * 0.54), roofMat);
+  mech.position.y = h + 2.2;
+  g.add(mech);
+
   return g;
 }
 
@@ -327,8 +413,8 @@ function buildPacificPlace(shadowTint: string): THREE.Group {
   return g;
 }
 
-/** S1: Equity Tower — iconic razor-sharp diagonally-sloped roofline! */
-function buildEquityTower(shadowTint: string): THREE.Group {
+/** S1: Equity Tower — iconic razor-sharp diagonally-sloped glass curtain-wall roofline! */
+function buildEquityTower(_shadowTint: string): THREE.Group {
   const g = new THREE.Group();
   g.name = 'landmark-equity-tower';
 
@@ -342,29 +428,43 @@ function buildEquityTower(shadowTint: string): THREE.Group {
 
   const geom = new THREE.ExtrudeGeometry(shape, { depth: 17, bevelEnabled: false });
   geom.translate(0, 0, -8.5);
+  // Normalize extruded UVs to world-meter architectural curtain-wall scale (~24m x 42m)
+  const uv = geom.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) / 24, uv.getY(i) / 42);
+  }
+  uv.needsUpdate = true;
 
-  const mainMesh = createBakedToonMesh(geom, '#D9E1EC', shadowTint);
-  addPaperCutEdge(mainMesh, '#171426', 0.48);
+  const equityFacade = createSkyscraperFacadeTexture('#2D6D8A', '#C8D3E0', 0.34, 5);
+  const glassMat = createPaperMaterial('#FFFFFF', {
+    map: equityFacade.map,
+    emissive: '#FFE8BC',
+    emissiveMap: equityFacade.emissiveMap,
+    emissiveIntensity: 0.58,
+    roughness: 0.16,
+    metalness: 0.58,
+    envMapIntensity: 1.4,
+  });
+
+  const mainMesh = new THREE.Mesh(geom, glassMat);
+  mainMesh.castShadow = true;
+  mainMesh.receiveShadow = true;
   g.add(mainMesh);
 
-  // Sleek cyan-teal metallic foil glass facade ribbons following the sloped wall
-  const foilMat = createPaperMaterial('#34B8D4', {
-    foil: true,
-    emissive: '#1C809E',
-    emissiveIntensity: 0.25,
-  });
-  for (let i = 0; i < 8; i++) {
-    const y = 7 + i * 6.5;
-    const band = new THREE.Mesh(new THREE.BoxGeometry(20.4, 2.4, 17.4), foilMat);
-    band.position.y = y;
-    g.add(band);
+  // Sleek vertical brushed-aluminum architectural fins accenting Equity Tower's silhouette
+  const finMat = createPaperMaterial('#CFD8E3', { roughness: 0.34, metalness: 0.6, envMapIntensity: 1.1 });
+  for (const fx of [-9.9, -3.3, 3.3, 9.9]) {
+    const finH = 58 + ((fx + 10) / 20) * 18;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.65, finH, 17.5), finMat);
+    fin.position.set(fx, finH * 0.5, 0);
+    g.add(fin);
   }
 
-  // Glowing sunset neon accent along the diagonal roofline!
+  // Glowing golden-sunset accent along the diagonal roofline!
   const roofLen = Math.hypot(20, 18);
   const roofBeam = new THREE.Mesh(
     new THREE.BoxGeometry(roofLen + 0.6, 1.1, 17.8),
-    createPaperMaterial('#FF8A4C', { emissive: '#FF5C2B', emissiveIntensity: 1.1, foil: true }),
+    createPaperMaterial('#FF9C54', { emissive: '#FF6B2B', emissiveIntensity: 0.95, foil: true }),
   );
   roofBeam.position.set(0, 67, 0);
   roofBeam.rotation.z = Math.atan2(18, 20);
@@ -2123,8 +2223,8 @@ function buildInstancedSkyline(
     foilColor: THREE.Color;
   }> = [];
 
-  const wallPalette = ['#3D4363', '#525274', '#6E6684', '#4B5778', '#847488', '#333C59', '#C9BBAE'];
-  const foilPalette = ['#42B8D4', '#E8B85C', '#FF8754', '#72D9E8', '#F2C97D'];
+  const wallPalette = ['#DCE6F2', '#E8E2D8', '#CBD9EA', '#E0D9CE', '#D2DCE8', '#E5DED3', '#CAD6E2'];
+  const foilPalette = ['#68C7DC', '#E8C476', '#FF9F6E', '#8AD6E8', '#F2D494'];
 
   // Candidate rings around SCBD, Sudirman, Bundaran HI, and distant outer Jakarta skyline
   const attempts = 240;
@@ -2177,19 +2277,39 @@ function buildInstancedSkyline(
   const count = placements.length;
   const bodyGeom = new THREE.BoxGeometry(1, 1, 1);
   bodyGeom.translate(0, 0.5, 0);
-  const bodyMat = createPaperMaterial('#FFFFFF');
+  // Tile skyscraper windows naturally across instanced high-rises
+  const bUv = bodyGeom.getAttribute('uv');
+  const bNorm = bodyGeom.getAttribute('normal');
+  for (let i = 0; i < bUv.count; i++) {
+    if (Math.abs(bNorm.getY(i)) > 0.5) continue;
+    bUv.setXY(i, bUv.getX(i) * 1.15, bUv.getY(i) * 1.45);
+  }
+  bUv.needsUpdate = true;
+
+  const skylineFacade = createSkyscraperFacadeTexture('#3A6082', '#9BA9BA', 0.34, 7);
+  const bodyMat = createPaperMaterial('#FFFFFF', {
+    map: skylineFacade.map,
+    emissive: '#FFE4AE',
+    emissiveMap: skylineFacade.emissiveMap,
+    emissiveIntensity: 0.48,
+    roughness: 0.2,
+    metalness: 0.52,
+    envMapIntensity: 1.3,
+  });
   const bodies = new THREE.InstancedMesh(bodyGeom, bodyMat, count);
   bodies.castShadow = false;
   bodies.receiveShadow = true;
 
-  // Instanced glowing foil window crown bands for each skyline tower (2 draw calls total for 78 towers!)
-  const bandGeom = new THREE.BoxGeometry(1.03, 0.14, 1.03);
+  // Sleek illuminated rooftop architectural parapet crowns (2 draw calls total for 78 skyline towers!)
+  const bandGeom = new THREE.BoxGeometry(1.03, 0.032, 1.03);
   const bandMat = createPaperMaterial('#FFFFFF', {
     foil: true,
+    roughness: 0.24,
+    metalness: 0.65,
     emissive: '#FFE099',
-    emissiveIntensity: 0.22,
+    emissiveIntensity: 0.42,
   });
-  const bands = new THREE.InstancedMesh(bandGeom, bandMat, count * 2);
+  const bands = new THREE.InstancedMesh(bandGeom, bandMat, count);
 
   const dummy = new THREE.Object3D();
   for (let i = 0; i < count; i++) {
@@ -2201,14 +2321,12 @@ function buildInstancedSkyline(
     bodies.setMatrixAt(i, dummy.matrix);
     bodies.setColorAt(i, p.color);
 
-    // Two foil window bands per tower
-    for (let b = 0; b < 2; b++) {
-      dummy.position.set(p.x, p.h * (0.45 + b * 0.34), p.z);
-      dummy.scale.set(p.w, p.h, p.d);
-      dummy.updateMatrix();
-      bands.setMatrixAt(i * 2 + b, dummy.matrix);
-      bands.setColorAt(i * 2 + b, p.foilColor);
-    }
+    // Rooftop crown accent rim
+    dummy.position.set(p.x, p.h - 0.8, p.z);
+    dummy.scale.set(p.w, p.h, p.d);
+    dummy.updateMatrix();
+    bands.setMatrixAt(i, dummy.matrix);
+    bands.setColorAt(i, p.foilColor);
   }
 
   bodies.instanceMatrix.needsUpdate = true;
@@ -2261,23 +2379,28 @@ function buildInstancedRoyalPalms(
   const count = spots.length;
   if (count === 0) return group;
 
-  const trunkGeom = new THREE.CylinderGeometry(0.24, 0.44, 7.6, 5);
+  const trunkGeom = new THREE.CylinderGeometry(0.22, 0.42, 7.6, 8);
   trunkGeom.translate(0, 3.8, 0);
-  const trunkMat = createPaperMaterial('#8C7662');
+  const trunkMat = createPaperMaterial('#7C6A58', { roughness: 0.88, envMapIntensity: 0.35 });
 
-  const crownGeom = new THREE.ConeGeometry(2.6, 2.2, 6);
-  crownGeom.translate(0, 7.6, 0);
-  const crownMat = createPaperMaterial('#358A4E');
+  // Lush 3D organic tropical crown clusters (replaces flat cone party hats!)
+  const crownGeom = new THREE.IcosahedronGeometry(2.35, 1);
+  crownGeom.scale(1.18, 0.62, 1.18);
+  crownGeom.translate(0, 7.8, 0);
+  const crownMat = createPaperMaterial('#317A45', { roughness: 0.82, envMapIntensity: 0.36 });
 
-  const upperCrownGeom = new THREE.ConeGeometry(1.9, 2.0, 6);
-  upperCrownGeom.translate(0, 8.8, 0);
-  const upperCrownMat = createPaperMaterial('#5BB865');
+  const upperCrownGeom = new THREE.IcosahedronGeometry(1.75, 1);
+  upperCrownGeom.scale(1.15, 0.68, 1.15);
+  upperCrownGeom.translate(0.25, 8.95, -0.15);
+  const upperCrownMat = createPaperMaterial('#51A158', { roughness: 0.78, envMapIntensity: 0.42 });
 
   const trunks = new THREE.InstancedMesh(trunkGeom, trunkMat, count);
   const crowns = new THREE.InstancedMesh(crownGeom, crownMat, count);
   const uppers = new THREE.InstancedMesh(upperCrownGeom, upperCrownMat, count);
   trunks.castShadow = true;
   crowns.castShadow = true;
+  crowns.receiveShadow = true;
+  uppers.receiveShadow = true;
 
   const dummy = new THREE.Object3D();
   for (let i = 0; i < count; i++) {
@@ -2847,7 +2970,7 @@ export function buildJakartaSCBD(circuit: CircuitDef, spline: TrackSpline): Worl
       disposedMats.add(mat);
       const std = mat as THREE.MeshStandardMaterial;
       for (const tex of [std.map, std.emissiveMap, std.bumpMap, std.roughnessMap, std.alphaMap]) {
-        if (tex && tex !== sharedGrain && !disposedTexs.has(tex)) {
+        if (tex && tex !== sharedGrain && !isSharedTexture(tex) && !disposedTexs.has(tex)) {
           disposedTexs.add(tex);
           tex.dispose();
         }

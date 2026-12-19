@@ -5,8 +5,11 @@ import {
   addPaperCutEdge,
   createBakedToonMesh,
   createBillboardSliceTexture,
+  createColonialFacadeTexture,
   createPaperMaterial,
   createSignTexture,
+  createSkyscraperFacadeTexture,
+  isSharedTexture,
 } from '../materials/paperMaterials';
 import {
   buildSlottedCrossTree,
@@ -14,8 +17,8 @@ import {
   placeOnSpline,
 } from './trackGeometry';
 
-/** Warm terracotta shadow tint defining Surabaya's sunlit comic papercraft diorama look */
-const SHADOW_TINT = '#7A3E36';
+/** Warm natural sunlit umber-slate shadow tint for Surabaya's grounded sunlit look */
+const SHADOW_TINT = '#4A433D';
 const EDGE_DARK = '#3B231D';
 
 const SHEET_SURABAYA = '/assets/art/billboards-surabaya.jpg';
@@ -144,13 +147,10 @@ function makeRng(seed: number): () => number {
 function attachCutEdge(
   mesh: THREE.Mesh,
   edgeColor: string | number = EDGE_DARK,
-  opacity: number = 0.42,
+  opacity: number = 0.0,
 ): THREE.LineSegments {
-  const edge = addPaperCutEdge(mesh, edgeColor, opacity);
-  if (edge.parent !== mesh) {
-    mesh.add(edge);
-  }
-  return edge;
+  // Clean architectural look: zero black wireframe edges attached to buildings/props
+  return addPaperCutEdge(mesh, edgeColor, opacity);
 }
 
 /**
@@ -277,76 +277,6 @@ function createAwningTexture(stripeA: string, stripeB: string): THREE.CanvasText
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
- * Crisp Art Deco Tunjungan shophouse facade texture featuring deep sage-green louvered
- * krepyak shutters, warm cream sills, glowing interior window slits, and colonial relief bands.
- * Cuts ~800 redundant per-window meshes while delivering sharper handcrafted papercraft detail!
- */
-function createKrepyakFacadeTexture(wallColor: string): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = wallColor;
-    ctx.fillRect(0, 0, w, h);
-
-    // Art Deco horizontal cornice & stringcourse relief stripes
-    ctx.fillStyle = '#FAF4E6';
-    ctx.fillRect(0, 0, w, 14);
-    ctx.fillRect(0, Math.round(h * 0.49), w, 10);
-    ctx.fillStyle = 'rgba(59, 35, 29, 0.25)';
-    ctx.fillRect(0, 14, w, 4);
-    ctx.fillRect(0, Math.round(h * 0.49) + 10, w, 4);
-
-    // 2 stories x 4 bays of contrasting deep sage-green louvered krepyak shutters
-    const cols = 4;
-    const rows = 2;
-    const cellW = w / cols;
-    const cellH = h / rows;
-
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const cx = c * cellW + cellW * 0.5;
-        const wy = r * cellH + cellH * 0.19;
-        const winW = cellW * 0.56;
-        const winH = cellH * 0.64;
-
-        // Warm recessed paper shadow behind frame
-        ctx.fillStyle = 'rgba(122, 62, 54, 0.35)';
-        ctx.fillRect(cx - winW * 0.5 + 4, wy + 4, winW, winH);
-
-        // Deep sage-green louvered krepyak shutter body
-        ctx.fillStyle = PAL.sageShutter;
-        ctx.fillRect(cx - winW * 0.5, wy, winW, winH);
-
-        // Louver slat lines
-        ctx.fillStyle = '#1D3027';
-        for (let sy = wy + 6; sy < wy + winH - 6; sy += 7) {
-          ctx.fillRect(cx - winW * 0.44, sy, winW * 0.88, 2);
-        }
-
-        // Warm lit interior window pane slit in center
-        ctx.fillStyle = '#FFE29A';
-        ctx.fillRect(cx - winW * 0.16, wy + 8, winW * 0.32, winH - 16);
-        ctx.strokeStyle = '#1E2D26';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(cx - winW * 0.5, wy, winW, winH);
-
-        // Cream window sill ledge
-        ctx.fillStyle = '#FAF4E6';
-        ctx.fillRect(cx - winW * 0.58, wy + winH, winW * 1.16, 7);
-      }
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
   return tex;
 }
 
@@ -482,15 +412,26 @@ export function buildSurabayaTunjungan(
     side: THREE.DoubleSide,
   });
 
-  // Cached krepyak-shutter facade materials per shophouse palette color (zero redundant textures!)
+  // Cached realistic colonial stucco + louvered krepyak-shutter facade materials per wall tone
   const facadeMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  let facadeVariantIdx = 1;
   const getKrepyakFacadeMat = (wallColor: string): THREE.MeshStandardMaterial => {
     const existing = facadeMatCache.get(wallColor);
     if (existing) return existing;
-    const mat = paperMat('#FFFFFF', {
-      map: res.trackTex(createKrepyakFacadeTexture(wallColor)),
-      roughness: 0.92,
-    });
+    const facade = createColonialFacadeTexture(wallColor, PAL.sageShutter, facadeVariantIdx++);
+    const mat = registerGlow(
+      paperMat('#FFFFFF', {
+        map: facade.map,
+        emissive: '#FFD68A',
+        emissiveMap: facade.emissiveMap,
+        emissiveIntensity: 0.25,
+        roughness: 0.78,
+        metalness: 0.03,
+        envMapIntensity: 0.52,
+      }),
+      0.22,
+      0.72,
+    );
     facadeMatCache.set(wallColor, mat);
     return mat;
   };
@@ -529,10 +470,10 @@ export function buildSurabayaTunjungan(
 
     const posAttr = groundGeo.attributes.position as THREE.BufferAttribute;
     const colorArr = new Float32Array(posAttr.count * 3);
-    const colBase = new THREE.Color('#DECBA9'); // Warm Surabaya cardstock ground mat
-    const colPark = new THREE.Color('#86B368');
-    const colRiverBed = new THREE.Color('#6E979B');
-    const colOldTown = new THREE.Color('#D3B997');
+    const colBase = new THREE.Color('#B5AC9C'); // Realistic sunlit Surabaya urban stone/terrazzo ground
+    const colPark = new THREE.Color('#5A8D4C');
+    const colRiverBed = new THREE.Color('#4B7278');
+    const colOldTown = new THREE.Color('#A89E8E');
     const tmpCol = new THREE.Color();
 
     const samples = spline.samples;
@@ -609,7 +550,12 @@ export function buildSurabayaTunjungan(
     groundGeo.setAttribute('color', new THREE.BufferAttribute(colorArr, 3));
     groundGeo.computeVertexNormals();
 
-    const groundMat = paperMat('#FFFFFF', { roughness: 0.96, flatShading: true });
+    const groundMat = paperMat('#FFFFFF', {
+      roughness: 0.88,
+      metalness: 0.02,
+      envMapIntensity: 0.36,
+      flatShading: false,
+    });
     groundMat.vertexColors = true;
     const groundMesh = new THREE.Mesh(groundGeo, groundMat);
     groundMesh.receiveShadow = true;
@@ -681,10 +627,11 @@ export function buildSurabayaTunjungan(
     const riverMat = paperMat('#FFFFFF', {
       map: riverTex,
       foil: true,
-      roughness: 0.28,
-      metalness: 0.18,
-      emissive: '#105A66',
-      emissiveIntensity: 0.22,
+      roughness: 0.14,
+      metalness: 0.36,
+      envMapIntensity: 1.45,
+      emissive: '#0C4A56',
+      emissiveIntensity: 0.16,
       side: THREE.DoubleSide,
     });
     const riverMesh = new THREE.Mesh(riverGeo, riverMat);
@@ -1294,28 +1241,65 @@ export function buildSurabayaTunjungan(
   // Tall foil-glass TP towers, elevated glass skybridges, Rawon Setan & Miksu!
   // ===========================================================================
   {
+    const tpFacadeA = createSkyscraperFacadeTexture('#3474A8', '#C6D4E4', 0.26, 21);
+    const tpFacadeB = createSkyscraperFacadeTexture('#3E86B8', '#D2DCE8', 0.3, 22);
+    const tpGlassWallMatA = registerGlow(
+      paperMat('#FFFFFF', {
+        map: tpFacadeA.map,
+        emissive: '#FFE8B8',
+        emissiveMap: tpFacadeA.emissiveMap,
+        emissiveIntensity: 0.28,
+        roughness: 0.18,
+        metalness: 0.55,
+        envMapIntensity: 1.35,
+      }),
+      0.24,
+      0.68,
+    );
+    const tpGlassWallMatB = registerGlow(
+      paperMat('#FFFFFF', {
+        map: tpFacadeB.map,
+        emissive: '#FFE8B8',
+        emissiveMap: tpFacadeB.emissiveMap,
+        emissiveIntensity: 0.32,
+        roughness: 0.16,
+        metalness: 0.58,
+        envMapIntensity: 1.4,
+      }),
+      0.26,
+      0.72,
+    );
+
     const buildTpTower = (w: number, h: number, d: number, glassMat: THREE.Material, label?: string) => {
       const g = new THREE.Group();
-      // Matte cardstock architectural core
-      const core = makeToonBox(w, h, d, PAL.tpSlate, true);
+      const facadeMat = glassMat === matTpGlassA ? tpGlassWallMatA : tpGlassWallMatB;
+      const boxGeo = res.trackGeo(new THREE.BoxGeometry(w, h, d));
+      // True-to-scale architectural glass curtain-wall UV tiling
+      const uv = boxGeo.getAttribute('uv');
+      const norm = boxGeo.getAttribute('normal');
+      for (let i = 0; i < uv.count; i++) {
+        if (Math.abs(norm.getY(i)) > 0.5) continue;
+        const faceW = Math.abs(norm.getX(i)) > 0.5 ? d : w;
+        uv.setXY(i, uv.getX(i) * (faceW / 24), uv.getY(i) * (h / 42));
+      }
+      uv.needsUpdate = true;
+
+      const core = new THREE.Mesh(boxGeo, [
+        facadeMat,
+        facadeMat,
+        matTpConcrete,
+        matTpConcrete,
+        facadeMat,
+        facadeMat,
+      ]);
       core.position.y = h * 0.5;
+      core.castShadow = true;
+      core.receiveShadow = true;
       g.add(core);
 
-      // Reflective foil cool-blue glass curtain wall bands
-      const bandCount = Math.floor((h - 6) / 6.5);
-      for (let b = 0; b < bandCount; b++) {
-        const by = 5.5 + b * 6.5;
-        const band = new THREE.Mesh(
-          res.trackGeo(new THREE.BoxGeometry(w + 0.35, 3.8, d + 0.35)),
-          glassMat,
-        );
-        band.position.y = by;
-        g.add(band);
-      }
-
-      // Crisp light concrete vertical fins (papercraft ribs)
-      for (const fx of [-w * 0.44, 0, w * 0.44]) {
-        const fin = makeToonBox(1.1, h + 1.2, d + 0.7, PAL.tpConcrete, false);
+      // Crisp architectural light-concrete vertical structural fins
+      for (const fx of [-w * 0.46, 0, w * 0.46]) {
+        const fin = makeToonBox(0.9, h + 1.2, d + 0.5, PAL.tpConcrete, false);
         fin.position.set(fx, (h + 1.2) * 0.5, 0);
         g.add(fin);
       }
@@ -1326,7 +1310,7 @@ export function buildSurabayaTunjungan(
       g.add(crown);
 
       const spire = new THREE.Mesh(
-        res.trackGeo(new THREE.CylinderGeometry(0.15, 0.65, 9.0, 6)),
+        res.trackGeo(new THREE.CylinderGeometry(0.15, 0.65, 9.0, 8)),
         matTpConcrete,
       );
       spire.position.y = h + 8.5;
@@ -3338,26 +3322,38 @@ export function buildSurabayaTunjungan(
       });
     }
 
-    // Trunk InstancedMesh
-    const trunkGeo = res.trackGeo(new THREE.CylinderGeometry(0.24, 0.44, 4.2, 6));
+    // Smooth tapered woody trunk InstancedMesh
+    const trunkGeo = res.trackGeo(new THREE.CylinderGeometry(0.22, 0.42, 4.2, 8));
     trunkGeo.translate(0, 2.1, 0);
-    const trunkMat = paperMat('#6B4A35');
+    const trunkMat = paperMat('#6B4A35', { roughness: 0.88, envMapIntensity: 0.35 });
     const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, tabPlacements.length);
+    trunkInst.castShadow = true;
 
-    // Interlocking slotted-cross paper blossom cards (two perpendicular layered planes per tree)
-    const cardA = res.trackGeo(new THREE.CircleGeometry(3.2, 7));
-    cardA.translate(0, 5.4, 0);
-    const cardB = res.trackGeo(new THREE.CircleGeometry(3.2, 7));
-    cardB.rotateY(Math.PI / 2);
-    cardB.translate(0, 5.4, 0);
-    const cardTop = res.trackGeo(new THREE.CircleGeometry(2.3, 7));
-    cardTop.rotateY(Math.PI / 4);
-    cardTop.translate(0, 6.7, 0);
+    // Lush 3D sculpted organic blooming Tabebuya canopy clusters (3 smooth overlapping lobes per tree!)
+    const lobeA = res.trackGeo(new THREE.IcosahedronGeometry(2.45, 1));
+    lobeA.scale(1.18, 0.78, 1.12);
+    lobeA.translate(-0.75, 5.15, 0.35);
 
-    const canopyMat = paperMat('#FFFFFF', { side: THREE.DoubleSide, roughness: 0.9 });
-    const canopyInstA = new THREE.InstancedMesh(cardA, canopyMat, tabPlacements.length);
-    const canopyInstB = new THREE.InstancedMesh(cardB, canopyMat, tabPlacements.length);
-    const canopyInstTop = new THREE.InstancedMesh(cardTop, canopyMat, tabPlacements.length);
+    const lobeB = res.trackGeo(new THREE.IcosahedronGeometry(2.35, 1));
+    lobeB.scale(1.12, 0.8, 1.16);
+    lobeB.translate(0.85, 5.25, -0.45);
+
+    const lobeTop = res.trackGeo(new THREE.IcosahedronGeometry(2.05, 1));
+    lobeTop.scale(1.16, 0.76, 1.1);
+    lobeTop.translate(0.05, 6.45, 0.08);
+
+    const canopyMat = paperMat('#FFFFFF', {
+      roughness: 0.8,
+      metalness: 0.0,
+      envMapIntensity: 0.4,
+    });
+    const canopyInstA = new THREE.InstancedMesh(lobeA, canopyMat, tabPlacements.length);
+    const canopyInstB = new THREE.InstancedMesh(lobeB, canopyMat, tabPlacements.length);
+    const canopyInstTop = new THREE.InstancedMesh(lobeTop, canopyMat, tabPlacements.length);
+    canopyInstA.castShadow = true;
+    canopyInstA.receiveShadow = true;
+    canopyInstB.receiveShadow = true;
+    canopyInstTop.receiveShadow = true;
 
     const tabColors = [
       new THREE.Color(PAL.tabPink),
@@ -3492,10 +3488,22 @@ export function buildSurabayaTunjungan(
     const roofUnit = res.trackGeo(new THREE.ConeGeometry(0.75, 1, 4));
     roofUnit.rotateY(Math.PI / 4);
     roofUnit.translate(0, 0.5, 0);
-    const bandUnit = res.trackGeo(new THREE.BoxGeometry(1.03, 0.16, 1.03));
+    const bandUnit = res.trackGeo(new THREE.BoxGeometry(1.03, 0.08, 1.03));
 
-    const fillerBodyMat = paperMat('#FFFFFF', { roughness: 0.94 });
-    const fillerRoofMat = paperMat('#FFFFFF', { roughness: 0.92 });
+    const fillerFacade = createColonialFacadeTexture('#EFE4D0', PAL.sageShutter, 9);
+    const fillerBodyMat = registerGlow(
+      paperMat('#FFFFFF', {
+        map: fillerFacade.map,
+        emissive: '#FFD68A',
+        emissiveMap: fillerFacade.emissiveMap,
+        emissiveIntensity: 0.22,
+        roughness: 0.78,
+        envMapIntensity: 0.5,
+      }),
+      0.18,
+      0.62,
+    );
+    const fillerRoofMat = paperMat('#FFFFFF', { roughness: 0.82, envMapIntensity: 0.4 });
 
     const bodyInst = new THREE.InstancedMesh(boxUnit, fillerBodyMat, fillers.length);
     const roofInst = new THREE.InstancedMesh(roofUnit, fillerRoofMat, fillers.length);
@@ -3689,13 +3697,13 @@ export function buildSurabayaTunjungan(
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
           if (!m || disposedMats.has(m)) continue;
-          // Dispose per-mesh color/emissive canvas maps, NEVER bumpMap (shared cached paper grain!)
+          // Dispose per-mesh color/emissive canvas maps, NEVER shared cached textures!
           if (m instanceof THREE.MeshStandardMaterial) {
-            if (m.map && !disposedTexs.has(m.map)) {
+            if (m.map && !isSharedTexture(m.map) && !disposedTexs.has(m.map)) {
               m.map.dispose();
               disposedTexs.add(m.map);
             }
-            if (m.emissiveMap && !disposedTexs.has(m.emissiveMap)) {
+            if (m.emissiveMap && !isSharedTexture(m.emissiveMap) && !disposedTexs.has(m.emissiveMap)) {
               m.emissiveMap.dispose();
               disposedTexs.add(m.emissiveMap);
             }

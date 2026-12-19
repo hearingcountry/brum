@@ -399,6 +399,13 @@ export interface VehicleSimState {
   driftTier3Count: number;
   buswayTimeMs: number;
   fountainJumps: number;
+  /** Optional realistic driving telemetry populated by client engine for audio, HUD & brake lights */
+  throttle?: number;
+  brake?: number;
+  steerVisual?: number;
+  gear?: number;
+  rpm01?: number;
+  latSlipMs?: number;
 }
 
 export type CombatEventKind =
@@ -436,7 +443,7 @@ export interface GhostFrame {
   drifting: boolean;
 }
 
-export type RacePhase = 'countdown' | 'racing' | 'finished';
+export type RacePhase = 'preview' | 'countdown' | 'racing' | 'finished';
 
 export interface RaceSnapshot {
   circuitId: CircuitId;

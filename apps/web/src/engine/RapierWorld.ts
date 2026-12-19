@@ -118,6 +118,8 @@ export function sampleGroundHeight(
   };
 }
 
+const CHASSIS_GROUND_CLEARANCE_Y = 0.08;
+
 interface ChassisHandle {
   body: RapierType.RigidBody;
   collider: RapierType.Collider;
@@ -221,7 +223,7 @@ export class RapierWorld {
     }
 
     const roadDesc = R.ColliderDesc.trimesh(roadVerts, roadIndices, triFlags)
-      .setFriction(0.05)
+      .setFriction(0.0)
       .setRestitution(0.0);
     world.createCollider(roadDesc);
 
@@ -322,7 +324,7 @@ export class RapierWorld {
       }
 
       const rampDesc = R.ColliderDesc.trimesh(rVerts, rIndices, triFlags)
-        .setFriction(0.02)
+        .setFriction(0.0)
         .setRestitution(0.0);
       world.createCollider(rampDesc);
     }
@@ -353,11 +355,11 @@ export class RapierWorld {
     const borderRadius = 0.16;
 
     const bodyDesc = R.RigidBodyDesc.dynamic()
-      .setTranslation(pos.x, pos.y + halfY + borderRadius, pos.z)
+      .setTranslation(pos.x, pos.y + halfY + borderRadius + CHASSIS_GROUND_CLEARANCE_Y, pos.z)
       .setRotation(yawToQuat(yaw))
       .setCcdEnabled(true)
       .setCanSleep(false)
-      .setLinearDamping(0.08)
+      .setLinearDamping(0.0)
       .setAngularDamping(8.0)
       .enabledRotations(false, true, false);
 
@@ -370,7 +372,7 @@ export class RapierWorld {
       borderRadius,
     )
       .setMass(massKg)
-      .setFriction(0.04)
+      .setFriction(0.0)
       .setRestitution(0.25);
 
     const collider = this.world.createCollider(colliderDesc, body);
@@ -383,13 +385,31 @@ export class RapierWorld {
   }
 
   /**
+   * Remove all dynamic chassis rigid bodies while keeping the static track & guardrail colliders intact
+   * (used for instant vehicle swaps in Live 3D Preview mode).
+   */
+  public clearChassisBodies(): void {
+    if (this.world) {
+      for (const entry of this.chassisMap.values()) {
+        try {
+          this.world.removeRigidBody(entry.body);
+        } catch {
+          // Body already removed
+        }
+      }
+    }
+    this.chassisMap.clear();
+  }
+
+  /**
    * Sync hybrid arcade vehicle kinematics into the Rapier dynamic chassis before stepping.
+   * Slight +0.08m clearance prevents chordal road-trimesh edges from snagging or braking cars.
    */
   public syncChassisToRapier(id: string, pos: Vec3, vel: Vec3, yaw: number): void {
     const entry = this.chassisMap.get(id);
     if (!entry) return;
     entry.body.setTranslation(
-      { x: pos.x, y: pos.y + entry.halfHeight, z: pos.z },
+      { x: pos.x, y: pos.y + entry.halfHeight + CHASSIS_GROUND_CLEARANCE_Y, z: pos.z },
       true,
     );
     entry.body.setLinvel({ x: vel.x, y: vel.y, z: vel.z }, true);
@@ -415,7 +435,7 @@ export class RapierWorld {
     const t = entry.body.translation();
     const v = entry.body.linvel();
     return {
-      pos: { x: t.x, y: t.y - entry.halfHeight, z: t.z },
+      pos: { x: t.x, y: t.y - entry.halfHeight - CHASSIS_GROUND_CLEARANCE_Y, z: t.z },
       vel: { x: v.x, y: v.y, z: v.z },
     };
   }

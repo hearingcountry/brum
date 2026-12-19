@@ -384,10 +384,10 @@ export class CombatSystem {
       case 'kopi-nitro': {
         if (juiced) {
           racer.nitro = 100;
-          grantFireReserve(racer, 3, 3900, 14);
+          grantFireReserve(racer, 3, 3900, 11);
         } else {
           addNitro(racer, 55);
-          grantFireReserve(racer, 2, 2700, 10);
+          grantFireReserve(racer, 2, 2700, 8);
         }
         if (racer.isPlayer) {
           ctx.emitAudio({ kind: 'nitro-perfect', intensity: 1.0, pitch: juiced ? 1.2 : 1.05 });
@@ -441,6 +441,9 @@ export class CombatSystem {
     ctx: CombatStepContext,
   ): void {
     ctx.smashPropsInRadius(actor.pos, radius, actor);
+
+    // Start-line grace period: never spin out or knock rivals off the grid in the first 5 seconds!
+    if (ctx.raceTimeMs < 5000) return;
 
     for (const victim of racers) {
       if (victim.id === actor.id) continue;
@@ -721,6 +724,9 @@ export class CombatSystem {
     // ------------------------------------------------------------------
     // 5. CAR-TO-CAR COLLISIONS & TAKEDOWNS (360 / Shockwave / Shield / Slam)
     // ------------------------------------------------------------------
+    // Start-line grace period: first 5s disable slam/360/ram takedowns (gentle separation only!)
+    const startGrace = ctx.raceTimeMs < 5000;
+
     for (let i = 0; i < racers.length; i++) {
       const a = racers[i]!;
       for (let j = i + 1; j < racers.length; j++) {
@@ -731,9 +737,11 @@ export class CombatSystem {
         const dz = b.pos.z - a.pos.z;
         const distSq = dx * dx + dz * dz;
 
-        // Wider hit check if either racer is doing a 360 Flat-Spin!
-        const aSpinR = a.spin360TimerMs > 0 ? (a.vehicleId === 'matic-emak' ? 4.75 : 3.8) : 0;
-        const bSpinR = b.spin360TimerMs > 0 ? (b.vehicleId === 'matic-emak' ? 4.75 : 3.8) : 0;
+        // Wider hit check if either racer is doing a 360 Flat-Spin (disabled during start grace)
+        const aSpinR =
+          !startGrace && a.spin360TimerMs > 0 ? (a.vehicleId === 'matic-emak' ? 4.75 : 3.8) : 0;
+        const bSpinR =
+          !startGrace && b.spin360TimerMs > 0 ? (b.vehicleId === 'matic-emak' ? 4.75 : 3.8) : 0;
         const contactRadius = Math.max(2.35, aSpinR, bSpinR);
 
         if (distSq > contactRadius * contactRadius) continue;
@@ -745,13 +753,13 @@ export class CombatSystem {
         const pairKey = a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
         const readyAt = this.collisionCooldowns.get(pairKey) ?? 0;
 
-        // Check Takedowns first!
-        const aSpinHit = aSpinR > 0 && dist <= aSpinR;
-        const bSpinHit = bSpinR > 0 && dist <= bSpinR;
-        const aShieldRam = a.shieldTimerMs > 0 && dist <= 2.9;
-        const bShieldRam = b.shieldTimerMs > 0 && dist <= 2.9;
-        const aShockRam = a.nitroMode === 'shockwave' && dist <= 3.3;
-        const bShockRam = b.nitroMode === 'shockwave' && dist <= 3.3;
+        // Check Takedowns first (disabled during 5s start-line grace period)!
+        const aSpinHit = !startGrace && aSpinR > 0 && dist <= aSpinR;
+        const bSpinHit = !startGrace && bSpinR > 0 && dist <= bSpinR;
+        const aShieldRam = !startGrace && a.shieldTimerMs > 0 && dist <= 2.9;
+        const bShieldRam = !startGrace && b.shieldTimerMs > 0 && dist <= 2.9;
+        const aShockRam = !startGrace && a.nitroMode === 'shockwave' && dist <= 3.3;
+        const bShockRam = !startGrace && b.nitroMode === 'shockwave' && dist <= 3.3;
 
         const massA = getVehicle(a.vehicleId).physicsTuning.massKg;
         const massB = getVehicle(b.vehicleId).physicsTuning.massKg;
@@ -760,49 +768,52 @@ export class CombatSystem {
         if (ctx.raceTimeMs >= readyAt) {
           let takedownHandled = false;
 
-          if ((aSpinHit || aShockRam || aShieldRam) && !(bSpinHit || bShockRam || bShieldRam)) {
-            const label = aSpinHit
-              ? '360 TAKEDOWN!!'
-              : aShockRam
-                ? 'SHOCKWAVE TAKEDOWN!!'
-                : 'STROBO TAKEDOWN!!';
-            this.awardTakedown(a, b, label, aSpinHit, auxMap, ctx);
-            this.collisionCooldowns.set(pairKey, ctx.raceTimeMs + 950);
-            takedownHandled = true;
-          } else if ((bSpinHit || bShockRam || bShieldRam) && !(aSpinHit || aShockRam || aShieldRam)) {
-            const label = bSpinHit
-              ? '360 TAKEDOWN!!'
-              : bShockRam
-                ? 'SHOCKWAVE TAKEDOWN!!'
-                : 'STROBO TAKEDOWN!!';
-            this.awardTakedown(b, a, label, bSpinHit, auxMap, ctx);
-            this.collisionCooldowns.set(pairKey, ctx.raceTimeMs + 950);
-            takedownHandled = true;
-          } else if (dist <= 2.4 && relVel > 10.5) {
-            // Heavyweight Slam Takedown!
-            if (massA >= massB * 1.32 && a.speedMs > b.speedMs + 4) {
-              this.awardTakedown(a, b, 'SLAM TAKEDOWN!!', false, auxMap, ctx);
-              this.collisionCooldowns.set(pairKey, ctx.raceTimeMs + 1000);
+          if (!startGrace) {
+            if ((aSpinHit || aShockRam || aShieldRam) && !(bSpinHit || bShockRam || bShieldRam)) {
+              const label = aSpinHit
+                ? '360 TAKEDOWN!!'
+                : aShockRam
+                  ? 'SHOCKWAVE TAKEDOWN!!'
+                  : 'STROBO TAKEDOWN!!';
+              this.awardTakedown(a, b, label, aSpinHit, auxMap, ctx);
+              this.collisionCooldowns.set(pairKey, ctx.raceTimeMs + 950);
               takedownHandled = true;
-            } else if (massB >= massA * 1.32 && b.speedMs > a.speedMs + 4) {
-              this.awardTakedown(b, a, 'SLAM TAKEDOWN!!', false, auxMap, ctx);
-              this.collisionCooldowns.set(pairKey, ctx.raceTimeMs + 1000);
+            } else if ((bSpinHit || bShockRam || bShieldRam) && !(aSpinHit || aShockRam || aShieldRam)) {
+              const label = bSpinHit
+                ? '360 TAKEDOWN!!'
+                : bShockRam
+                  ? 'SHOCKWAVE TAKEDOWN!!'
+                  : 'STROBO TAKEDOWN!!';
+              this.awardTakedown(b, a, label, bSpinHit, auxMap, ctx);
+              this.collisionCooldowns.set(pairKey, ctx.raceTimeMs + 950);
               takedownHandled = true;
+            } else if (dist <= 2.4 && relVel > 10.5) {
+              // Heavyweight Slam Takedown!
+              if (massA >= massB * 1.32 && a.speedMs > b.speedMs + 4) {
+                this.awardTakedown(a, b, 'SLAM TAKEDOWN!!', false, auxMap, ctx);
+                this.collisionCooldowns.set(pairKey, ctx.raceTimeMs + 1000);
+                takedownHandled = true;
+              } else if (massB >= massA * 1.32 && b.speedMs > a.speedMs + 4) {
+                this.awardTakedown(b, a, 'SLAM TAKEDOWN!!', false, auxMap, ctx);
+                this.collisionCooldowns.set(pairKey, ctx.raceTimeMs + 1000);
+                takedownHandled = true;
+              }
             }
           }
 
           if (!takedownHandled && dist <= 2.35) {
-            this.collisionCooldowns.set(pairKey, ctx.raceTimeMs + 240);
-            if (a.isPlayer || b.isPlayer) {
-              ctx.emitAudio({ kind: 'bump', intensity: clamp(relVel / 18, 0.3, 0.9) });
-              ctx.addShake(clamp(relVel * 0.02, 0.1, 0.34));
+            this.collisionCooldowns.set(pairKey, ctx.raceTimeMs + 280);
+            if ((a.isPlayer || b.isPlayer) && relVel > 2.0) {
+              const bumpScale = startGrace ? 0.45 : 1.0;
+              ctx.emitAudio({ kind: 'bump', intensity: clamp((relVel / 18) * bumpScale, 0.2, 0.85) });
+              ctx.addShake(clamp(relVel * 0.018 * bumpScale, 0.05, 0.32));
             }
           }
         }
 
-        // Physical body separation & mass-weighted elastic arcade bump (only on actual body overlap)
+        // Physical body separation & mass-weighted elastic arcade bump (extra gentle during start grace)
         if (dist < 2.25) {
-          const overlap = (2.25 - dist) * 0.52;
+          const overlap = (2.25 - dist) * (startGrace ? 0.38 : 0.52);
           const totalM = massA + massB;
           const ratioA = (massB / totalM) * (a.vehicleId === 'sound-horeg' ? 0.25 : 1.0);
           const ratioB = (massA / totalM) * (b.vehicleId === 'sound-horeg' ? 0.25 : 1.0);
@@ -814,7 +825,7 @@ export class CombatSystem {
 
           const relNormal = (b.vel.x - a.vel.x) * nx + (b.vel.z - a.vel.z) * nz;
           if (relNormal < 0) {
-            const jMag = -1.25 * relNormal;
+            const jMag = (startGrace ? -0.65 : -1.15) * relNormal;
             a.vel.x -= nx * jMag * ratioA;
             a.vel.z -= nz * jMag * ratioA;
             b.vel.x += nx * jMag * ratioB;
@@ -1013,14 +1024,14 @@ export class CombatSystem {
     const nx = dx / dist;
     const nz = dz / dist;
 
-    victim.stunTimerMs = 1400;
+    victim.stunTimerMs = 1250;
     victim.fireTier = 0;
     victim.reserveTimerMs = 0;
-    victim.vel.x += nx * 18;
-    victim.vel.z += nz * 18;
-    victim.vel.y = Math.max(victim.vel.y, 9.0);
+    victim.vel.x += nx * 14;
+    victim.vel.z += nz * 14;
+    victim.vel.y = Math.max(victim.vel.y, 7.5);
     victim.grounded = false;
-    if (victimAux) victimAux.stunInvulnMs = 2200;
+    if (victimAux) victimAux.stunInvulnMs = 2600;
 
     attacker.takedowns += 1;
     // Pajeroner Strobo perk: +60% Nitro on Takedown (default +45%)!

@@ -186,11 +186,12 @@ export class AiRacerManager {
         id: r.id,
         personality,
         laneNoisePhase: r.slot * 1.73,
-        targetLane: personality.preferredLane,
-        retargetTimerMs: 0,
-        itemDecisionCooldownMs: 1200 + r.slot * 300,
-        nitroCooldownMs: 2500 + r.slot * 400,
-        spinCooldownMs: 2000,
+        // Hold starting grid lane cleanly on launch to avoid start-line swerving pileups
+        targetLane: r.lateralX,
+        retargetTimerMs: 1500 + r.slot * 180,
+        itemDecisionCooldownMs: 5200 + r.slot * 300,
+        nitroCooldownMs: 3200 + r.slot * 400,
+        spinCooldownMs: 5500 + r.slot * 250,
         wasAheadOfPlayer: r.lapProgress > player.lapProgress,
         quoteCursor: r.slot % base.overtakeQuotes.length,
         seq: 0,
@@ -257,7 +258,11 @@ export class AiRacerManager {
     if (rt.retargetTimerMs <= 0) {
       rt.retargetTimerMs = 280;
       const wander = Math.sin(ctx.raceTimeMs * 0.00055 + rt.laneNoisePhase) * 2.4;
-      let desired = clamp(rt.personality.preferredLane + wander, -maxSafeLane, maxSafeLane);
+      // Blend smoothly from starting grid column into preferred racing line after the first 2.5s
+      const launchBlend = clamp((ctx.raceTimeMs - 1400) / 1800, 0, 1);
+      const baseLane =
+        racer.lateralX * (1 - launchBlend) + (rt.personality.preferredLane + wander) * launchBlend;
+      let desired = clamp(baseLane, -maxSafeLane, maxSafeLane);
 
       // Aim for upcoming Boost Pad within 12..58m
       let foundFeature = false;
@@ -349,7 +354,7 @@ export class AiRacerManager {
     const smpMid = spline.sample(racer.splineS + 18);
     const smpFar = spline.sample(racer.splineS + 46);
     const cornerTurn = wrapAngle(smpFar.yaw - smpMid.yaw);
-    const sharpCorner = Math.abs(cornerTurn) > 0.24 && racer.speedMs > 28 && racer.grounded;
+    const sharpCorner = Math.abs(cornerTurn) > 0.24 && racer.speedMs > 22 && racer.grounded;
 
     let hopHeld = false;
     let hopJustPressed = false;
@@ -374,10 +379,8 @@ export class AiRacerManager {
         driftBoostJustPressed = true;
       }
     } else if (sharpCorner && Math.abs(steer) > 0.28) {
+      // Instant grounded drift entry without popping airborne past the apex
       hopHeld = true;
-      if (Math.abs(cornerTurn) > 0.34) {
-        hopJustPressed = true;
-      }
     }
 
     // ------------------------------------------------------------------
@@ -422,14 +425,15 @@ export class AiRacerManager {
       nitroHeld = true;
     }
 
-    // Tactical 360 Spin if an aggressive rival is right beside another car
+    // Tactical 360 Spin if an aggressive rival is right beside another car (never during first 5s!)
     let spin360JustPressed = false;
     if (
       !racer.finished &&
+      ctx.raceTimeMs >= 5000 &&
       rt.spinCooldownMs <= 0 &&
       rt.personality.aggression > 0.72 &&
       racer.grounded &&
-      racer.speedMs > 26
+      racer.speedMs > 22
     ) {
       for (const other of ctx.racers) {
         if (other.id === racer.id) continue;
@@ -444,12 +448,12 @@ export class AiRacerManager {
     }
 
     // ------------------------------------------------------------------
-    // 4. TACTICAL ITEM USAGE
+    // 4. TACTICAL ITEM USAGE (never aggressive during first 5s grace period!)
     // ------------------------------------------------------------------
     let itemJustPressed = false;
     let itemBackward = false;
 
-    if (!racer.finished && racer.heldItem && rt.itemDecisionCooldownMs <= 0) {
+    if (!racer.finished && ctx.raceTimeMs >= 5000 && racer.heldItem && rt.itemDecisionCooldownMs <= 0) {
       const item = racer.heldItem;
       if (item === 'kopi-nitro') {
         if (onStraight) {

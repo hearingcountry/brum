@@ -45,6 +45,7 @@ export type AudioCueKind =
   | 'takedown'
   | 'bump'
   | 'paper-popup'
+  | 'gear-shift'
   | 'lap-complete'
   | 'race-finish';
 

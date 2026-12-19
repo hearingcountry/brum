@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type {
   CircuitDef,
+  CircuitId,
   TrackSpline,
   Vec3,
   VehicleId,
@@ -64,6 +65,8 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 uSkyMid;
   uniform vec3 uSkyHorizon;
   uniform vec3 uFogColor;
+  uniform vec3 uSunColor;
+  uniform vec3 uSunDir;
   uniform float uWeatherDarken;
   uniform float uWarmBoost;
 
@@ -71,29 +74,37 @@ const SKY_FRAG = /* glsl */ `
   varying vec2 vUv;
 
   void main() {
-    float h = clamp(vLocalDir.y, -0.2, 1.0);
-    // Procedural vibrant Comic Pop-Up Diorama sky gradient
-    vec3 grad = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.34, max(0.0, h)));
-    grad = mix(grad, uSkyTop, smoothstep(0.28, 0.88, max(0.0, h)));
+    vec3 dir = normalize(vLocalDir);
+    float h = clamp(dir.y, -0.2, 1.0);
+    // Natural atmospheric sunlit sky gradient
+    vec3 grad = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.30, max(0.0, h)));
+    grad = mix(grad, uSkyTop, smoothstep(0.26, 0.86, max(0.0, h)));
 
     vec3 col = grad;
     if (uHasTex > 0.5) {
-      // Sample Nano Banana sky artwork smoothly across upper hemisphere
-      float az = atan(vLocalDir.x, vLocalDir.z) / (2.0 * 3.14159265) + 0.5;
-      // Mirror horizontally to ensure seamless 360 wrap without seam
+      // Gently blend sky artwork into upper dome without muddying horizon sunlight
+      float az = atan(dir.x, dir.z) / (2.0 * 3.14159265) + 0.5;
       float uSeamless = abs(fract(az * 2.0) * 2.0 - 1.0);
       float vSky = clamp(0.18 + h * 0.85, 0.02, 0.98);
       vec3 texCol = texture2D(uSkyTex, vec2(uSeamless, vSky)).rgb;
-      float texBlend = smoothstep(-0.02, 0.14, h) * 0.72;
+      float texBlend = smoothstep(0.04, 0.28, h) * 0.38 * (1.0 - uWeatherDarken * 0.7);
       col = mix(grad, texCol, texBlend);
     }
 
-    // Adapt sky to weather (rain storm cool darken vs Surabaya 42°C blazing warm glow)
-    col = mix(col, col * vec3(0.58, 0.66, 0.78), uWeatherDarken);
-    col += vec3(0.14, 0.08, 0.01) * uWarmBoost * smoothstep(0.55, 0.02, max(0.0, h));
+    // Soft natural golden solar disc + atmospheric Mie haze glow (muted in overcast rain)
+    float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+    float sunVisibility = 1.0 - uWeatherDarken * 0.85;
+    float sunMie = pow(sunDot, 7.0) * 0.24 * sunVisibility;
+    float sunHalo = pow(sunDot, 64.0) * 0.55 * sunVisibility;
+    float sunDisc = smoothstep(0.9972, 0.9992, sunDot) * 1.45 * sunVisibility;
+    col += uSunColor * (sunMie + sunHalo + sunDisc);
 
-    // Seamless blend into atmospheric horizon fog!
-    float horizonFog = 1.0 - smoothstep(-0.04, 0.16, h);
+    // Subtle weather color modulation
+    col = mix(col, col * vec3(0.76, 0.82, 0.90), uWeatherDarken * 0.55);
+    col += vec3(0.10, 0.06, 0.015) * uWarmBoost * smoothstep(0.50, 0.02, max(0.0, h));
+
+    // Seamless blend into warm atmospheric horizon fog
+    float horizonFog = 1.0 - smoothstep(-0.03, 0.14, h);
     col = mix(col, uFogColor, horizonFog);
 
     gl_FragColor = vec4(col, 1.0);
@@ -102,14 +113,43 @@ const SKY_FRAG = /* glsl */ `
   }
 `;
 
+const ENV_VERT = /* glsl */ `
+  varying vec3 vDir;
+  void main() {
+    vDir = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const ENV_FRAG = /* glsl */ `
+  precision highp float;
+  uniform vec3 uSkyTop;
+  uniform vec3 uSkyMid;
+  uniform vec3 uSkyHorizon;
+  uniform vec3 uSunColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uGroundColor;
+  uniform float uSunIntensity;
+  varying vec3 vDir;
+  void main() {
+    vec3 d = normalize(vDir);
+    float y = d.y;
+    vec3 sky = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.34, max(0.0, y)));
+    sky = mix(sky, uSkyTop, smoothstep(0.28, 0.90, max(0.0, y)));
+    // Dark urban ground bounce below horizon + soft warm horizon glow ring
+    vec3 ground = mix(uSkyHorizon * 0.48, uGroundColor, smoothstep(0.0, -0.35, y));
+    vec3 col = y >= 0.0 ? sky : ground;
+    float horizonGlow = exp(-abs(y) * 9.0) * 0.22;
+    col += uSkyHorizon * horizonGlow;
+    // Bright reflective sun disc & specular bloom for glass, chrome & automotive clearcoat!
+    float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
+    col += uSunColor * (pow(sunDot, 10.0) * 0.65 + pow(sunDot, 96.0) * 3.8) * uSunIntensity;
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
-}
-
-function easeOutBack(t: number): number {
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
 
 /**
@@ -131,7 +171,10 @@ export class SceneRenderer {
   private readonly particles: ParticleSystem;
   private readonly textureLoader = new THREE.TextureLoader();
 
-  // Lighting & Sky
+  // Lighting, Sky & Procedural PMREM Environment Map
+  private readonly pmremGenerator: THREE.PMREMGenerator;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private readonly sunDir = new THREE.Vector3(52, 78, 38).normalize();
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.DirectionalLight;
@@ -142,9 +185,9 @@ export class SceneRenderer {
 
   // World & Dynamic Entity Containers
   private worldTrack: WorldTrackBuild | null = null;
+  private roadDeckMesh: THREE.Mesh | null = null;
   private currentCircuit: CircuitDef | null = null;
   private currentWeather: WeatherId = 'dusk';
-  private popUpDone = false;
 
   private readonly dynamicRoot = new THREE.Group();
   private readonly racerRigs = new Map<string, VehicleVisualRig>();
@@ -196,11 +239,14 @@ export class SceneRenderer {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.fog = new THREE.Fog('#D87A6A', 120, 560);
+    this.fog = new THREE.Fog('#E8B892', 145, 680);
     this.scene.fog = this.fog;
 
+    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.pmremGenerator.compileEquirectangularShader();
+
     this.camera = new THREE.PerspectiveCamera(
-      60,
+      56,
       this.cssWidth / Math.max(1, this.cssHeight),
       0.35,
       1400,
@@ -215,10 +261,12 @@ export class SceneRenderer {
       uniforms: {
         uSkyTex: { value: null },
         uHasTex: { value: 0 },
-        uSkyTop: { value: new THREE.Color('#1A2347') },
-        uSkyMid: { value: new THREE.Color('#B84D76') },
-        uSkyHorizon: { value: new THREE.Color('#FF914D') },
-        uFogColor: { value: new THREE.Color('#D87A6A') },
+        uSkyTop: { value: new THREE.Color('#243B6B') },
+        uSkyMid: { value: new THREE.Color('#C87868') },
+        uSkyHorizon: { value: new THREE.Color('#F9C482') },
+        uFogColor: { value: new THREE.Color('#E8B892') },
+        uSunColor: { value: new THREE.Color('#FFD49E') },
+        uSunDir: { value: this.sunDir.clone() },
         uWeatherDarken: { value: 0 },
         uWarmBoost: { value: 0 },
       },
@@ -230,28 +278,39 @@ export class SceneRenderer {
     this.skyMesh.frustumCulled = false;
     this.scene.add(this.skyMesh);
 
-    // World-Tinted Comic Pop-Up Diorama Lighting Rig
-    this.hemiLight = new THREE.HemisphereLight('#FFE4C4', '#36285A', 1.15);
+    // Grounded Warm Sunlit Atmospheric Lighting Rig
+    this.hemiLight = new THREE.HemisphereLight('#9DB8E0', '#343A52', 1.05);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight('#FFB36B', 2.25);
-    this.sunLight.position.set(85, 115, 60);
+    this.sunLight = new THREE.DirectionalLight('#FFD49E', 2.45);
+    this.sunLight.position.set(52, 78, 38);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 280;
-    const d = 68;
+    this.sunLight.shadow.camera.far = 220;
+    const d = 42;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0008;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.rimLight = new THREE.DirectionalLight('#60A5FA', 0.72);
-    this.rimLight.position.set(-70, 48, -90);
+    this.rimLight = new THREE.DirectionalLight('#8DB9E8', 0.45);
+    this.rimLight.position.set(-60, 42, -75);
     this.scene.add(this.rimLight);
+
+    // Generate initial sky+sun+city PMREM environment reflections immediately
+    this.rebuildEnvironmentMap(
+      new THREE.Color('#243B6B'),
+      new THREE.Color('#C87868'),
+      new THREE.Color('#F9C482'),
+      new THREE.Color('#FFD49E'),
+      new THREE.Color('#343A52'),
+      'dusk',
+    );
 
     this.scene.add(this.dynamicRoot);
 
@@ -326,6 +385,10 @@ export class SceneRenderer {
   // CIRCUIT & WEATHER MANAGEMENT
   // ==========================================================================
 
+  public getLoadedCircuitId(): CircuitId | null {
+    return this.currentCircuit?.id ?? null;
+  }
+
   public loadCircuit(
     circuit: CircuitDef,
     spline: TrackSpline,
@@ -337,29 +400,93 @@ export class SceneRenderer {
       this.scene.remove(this.worldTrack.root);
       this.worldTrack.dispose();
       this.worldTrack = null;
+      this.roadDeckMesh = null;
     }
 
     this.currentCircuit = circuit;
-    this.popUpDone = false;
     this.cameraRig.reset();
     this.particles.reset();
 
-    // Build selected Comic Pop-Up Diorama Indonesian City Track!
+    // Build selected Indonesian City Track!
     const builtTrack: WorldTrackBuild =
       circuit.id === 'jakarta-scbd'
         ? buildJakartaSCBD(circuit, spline)
         : buildSurabayaTunjungan(circuit, spline);
     this.worldTrack = builtTrack;
     this.scene.add(builtTrack.root);
+    this.roadDeckMesh = builtTrack.root.getObjectByName('track-road-deck') as THREE.Mesh | null;
 
-    // Pre-fold pop-up diorama pieces for the countdown reveal!
-    this.applyPopUpProgress(0);
+    // Stand all buildings & landmarks solid at full architectural scale immediately (no pop-up toy folding!)
+    this.standAllLandmarksFullScale();
 
-    // Load Nano Banana Sky Artwork onto seamless dome
+    // Load Sky Artwork onto seamless dome
     this.loadSkyTexture(circuit.skyImage);
 
-    // Apply circuit palette & weather atmosphere
+    // Apply circuit palette, PMREM environment reflections, road wetness & weather atmosphere
     this.setWeather(weatherId);
+  }
+
+  private rebuildEnvironmentMap(
+    skyTop: THREE.Color,
+    skyMid: THREE.Color,
+    skyHorizon: THREE.Color,
+    sunCol: THREE.Color,
+    groundCol: THREE.Color,
+    weatherId: WeatherId,
+  ): void {
+    const envScene = new THREE.Scene();
+    const envGeo = new THREE.SphereGeometry(20, 24, 16);
+    const envMat = new THREE.ShaderMaterial({
+      vertexShader: ENV_VERT,
+      fragmentShader: ENV_FRAG,
+      uniforms: {
+        uSkyTop: { value: skyTop.clone() },
+        uSkyMid: { value: skyMid.clone() },
+        uSkyHorizon: { value: skyHorizon.clone() },
+        uSunColor: { value: sunCol.clone() },
+        uSunDir: { value: this.sunDir.clone() },
+        uGroundColor: { value: groundCol.clone() },
+        uSunIntensity: { value: weatherId === 'rain' ? 0.35 : weatherId === 'heat42' ? 1.25 : 1.0 },
+      },
+      side: THREE.BackSide,
+      depthWrite: false,
+    });
+    const envSphere = new THREE.Mesh(envGeo, envMat);
+    envScene.add(envSphere);
+
+    const nextRT = this.pmremGenerator.fromScene(envScene, 0.04);
+    envGeo.dispose();
+    envMat.dispose();
+
+    if (this.envRT) {
+      this.envRT.dispose();
+    }
+    this.envRT = nextRT;
+    this.scene.environment = nextRT.texture;
+  }
+
+  private applyRoadWetness(weatherId: WeatherId): void {
+    if (!this.roadDeckMesh) return;
+    const mats = Array.isArray(this.roadDeckMesh.material)
+      ? this.roadDeckMesh.material
+      : [this.roadDeckMesh.material];
+    const isRain = weatherId === 'rain';
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (m instanceof THREE.MeshStandardMaterial) {
+        const isCobble = i === 2;
+        if (isRain) {
+          m.roughness = isCobble ? 0.32 : 0.24;
+          m.metalness = 0.18;
+          m.envMapIntensity = 1.45;
+        } else {
+          m.roughness = isCobble ? 0.86 : 0.78;
+          m.metalness = 0.06;
+          m.envMapIntensity = 0.45;
+        }
+        m.needsUpdate = true;
+      }
+    }
   }
 
   private loadSkyTexture(url: string): void {
@@ -397,50 +524,53 @@ export class SceneRenderer {
     this.currentWeather = weatherId;
     const pal = this.currentCircuit?.palette;
 
-    const skyTop = new THREE.Color(pal?.skyTop ?? '#1A2347');
-    const skyMid = new THREE.Color(pal?.skyMid ?? '#B84D76');
-    const skyHorizon = new THREE.Color(pal?.skyHorizon ?? '#FF914D');
-    const fogCol = new THREE.Color(pal?.fogColor ?? '#D87A6A');
-    const sunCol = new THREE.Color(pal?.sunColor ?? '#FFB36B');
-    const ambCol = new THREE.Color(pal?.ambientColor ?? '#7C86C9');
-    const shadowTint = new THREE.Color(pal?.shadowTint ?? '#36285A');
+    const skyTop = new THREE.Color(pal?.skyTop ?? '#243B6B');
+    const skyMid = new THREE.Color(pal?.skyMid ?? '#C87868');
+    const skyHorizon = new THREE.Color(pal?.skyHorizon ?? '#F9C482');
+    const fogCol = new THREE.Color(pal?.fogColor ?? '#E8B892');
+    const sunCol = new THREE.Color(pal?.sunColor ?? '#FFD49E');
+    const ambCol = new THREE.Color(pal?.ambientColor ?? '#9DB8E0');
+    const shadowTint = new THREE.Color(pal?.shadowTint ?? '#343A52');
 
-    let fogNear = pal?.fogNear ?? 120;
-    let fogFar = pal?.fogFar ?? 560;
-    let sunIntensity = 2.25;
-    let hemiIntensity = 1.15;
+    let fogNear = pal?.fogNear ?? 145;
+    let fogFar = pal?.fogFar ?? 680;
+    let sunIntensity = 2.45;
+    let hemiIntensity = 1.05;
     let weatherDarken = 0;
     let warmBoost = 0;
 
     if (weatherId === 'rain') {
-      // Moody Tropical Downpour
-      fogCol.lerp(new THREE.Color('#3B4A66'), 0.68);
-      skyTop.lerp(new THREE.Color('#182236'), 0.65);
-      skyMid.lerp(new THREE.Color('#394866'), 0.65);
-      skyHorizon.lerp(new THREE.Color('#5A6D8A'), 0.65);
-      sunCol.set('#AFC9EB');
-      ambCol.set('#7C93B8');
-      sunIntensity = 1.15;
-      hemiIntensity = 1.25;
-      fogNear = Math.max(55, fogNear * 0.55);
-      fogFar = Math.max(240, fogFar * 0.62);
-      weatherDarken = 0.55;
-      this.renderer.toneMappingExposure = 1.02;
+      // Moody cool overcast tropical downpour with gleaming wet asphalt
+      skyTop.set('#27354A');
+      skyMid.set('#475870');
+      skyHorizon.set('#7A8BA3');
+      fogCol.set('#64748B');
+      sunCol.set('#C6D9F2');
+      ambCol.set('#8CA6C8');
+      shadowTint.set('#252F40');
+      sunIntensity = 1.25;
+      hemiIntensity = 1.28;
+      fogNear = Math.max(70, fogNear * 0.56);
+      fogFar = Math.max(320, fogFar * 0.58);
+      weatherDarken = 0.72;
+      this.renderer.toneMappingExposure = 1.04;
     } else if (weatherId === 'heat42') {
-      // Blazing 42°C Surabaya Tropical Sun!
-      fogCol.lerp(new THREE.Color('#FFCF86'), 0.42);
-      skyHorizon.lerp(new THREE.Color('#FFF0A8'), 0.45);
-      sunCol.set('#FFF0B8');
-      ambCol.set('#FFE3BD');
-      sunIntensity = 2.75;
-      hemiIntensity = 1.32;
-      fogNear = fogNear * 0.92;
-      fogFar = fogFar * 1.05;
-      warmBoost = 0.85;
-      this.renderer.toneMappingExposure = 1.14;
+      // Vivid sunlit golden Surabaya 42°C tropical afternoon (Meter Down warm golden haze!)
+      skyTop.lerp(new THREE.Color('#2B6CB8'), 0.65);
+      skyMid.lerp(new THREE.Color('#7BB6E0'), 0.65);
+      skyHorizon.lerp(new THREE.Color('#FFE6AE'), 0.75);
+      fogCol.lerp(new THREE.Color('#F5D8A8'), 0.75);
+      sunCol.set('#FFF0C4');
+      ambCol.set('#DCEBFF');
+      sunIntensity = 2.7;
+      hemiIntensity = 1.15;
+      fogNear = Math.max(150, fogNear);
+      fogFar = Math.max(680, fogFar);
+      warmBoost = 0.55;
+      this.renderer.toneMappingExposure = 1.1;
     } else {
-      // Vibrant Golden-Hour Dusk
-      this.renderer.toneMappingExposure = 1.08;
+      // Golden-hour warm sunlit dusk
+      this.renderer.toneMappingExposure = 1.06;
     }
 
     this.fog.color.copy(fogCol);
@@ -459,8 +589,13 @@ export class SceneRenderer {
     this.skyMat.uniforms.uSkyMid!.value.copy(skyMid);
     this.skyMat.uniforms.uSkyHorizon!.value.copy(skyHorizon);
     this.skyMat.uniforms.uFogColor!.value.copy(fogCol);
+    this.skyMat.uniforms.uSunColor!.value.copy(sunCol);
     this.skyMat.uniforms.uWeatherDarken!.value = weatherDarken;
     this.skyMat.uniforms.uWarmBoost!.value = warmBoost;
+
+    // Regenerate procedural sky+sun+city PMREM environment map & update wet tarmac reflections!
+    this.rebuildEnvironmentMap(skyTop, skyMid, skyHorizon, sunCol, shadowTint, weatherId);
+    this.applyRoadWetness(weatherId);
   }
 
   // ==========================================================================
@@ -499,13 +634,14 @@ export class SceneRenderer {
     const pixelH = Math.max(1, Math.floor(this.cssHeight * effectiveRatio));
     this.postShader.resize(pixelW, pixelH);
 
-    // Scale shadow quality cleanly with tier
+    // Crisp 2048x2048 shadows on 1080p & 720p tiers, 1024x1024 on 540p
     const wantShadows = this.activeTier !== '360p';
     if (this.renderer.shadowMap.enabled !== wantShadows) {
       this.renderer.shadowMap.enabled = wantShadows;
       this.sunLight.castShadow = wantShadows;
     }
-    const desiredMapSize = this.activeTier === '1080p' ? 2048 : 1024;
+    const desiredMapSize =
+      this.activeTier === '1080p' || this.activeTier === '720p' ? 2048 : 1024;
     if (wantShadows && this.sunLight.shadow.mapSize.x !== desiredMapSize) {
       this.sunLight.shadow.mapSize.set(desiredMapSize, desiredMapSize);
       this.sunLight.shadow.map?.dispose();
@@ -589,40 +725,18 @@ export class SceneRenderer {
   }
 
   // ==========================================================================
-  // POP-UP PAPERCRAFT DIORAMA UNFOLDING
+  // SOLID LANDMARK PLACEMENT (No toy pop-up unfolding!)
   // ==========================================================================
 
-  private applyPopUpProgress(progress01: number): void {
+  private standAllLandmarksFullScale(): void {
     if (!this.worldTrack) return;
     const pieces: PopUpPiece[] = this.worldTrack.popUpPieces;
-    if (pieces.length === 0) {
-      this.popUpDone = progress01 >= 1;
-      return;
-    }
-
-    if (progress01 >= 0.999) {
-      for (let i = 0; i < pieces.length; i++) {
-        const p = pieces[i]!;
-        if (p.kind === 'rise') {
-          p.object.scale.y = p.targetScaleY;
-        } else {
-          p.object.rotation.x = p.targetRotX;
-        }
-      }
-      this.popUpDone = true;
-      return;
-    }
-
     for (let i = 0; i < pieces.length; i++) {
       const p = pieces[i]!;
-      const span = Math.max(0.18, 1 - p.delay01 * 0.72);
-      const localT = clamp((progress01 - p.delay01 * 0.72) / span, 0, 1);
-      const eased = localT <= 0 ? 0 : easeOutBack(localT);
-
       if (p.kind === 'rise') {
-        p.object.scale.y = Math.max(0.001, p.targetScaleY * eased);
+        p.object.scale.y = p.targetScaleY;
       } else {
-        p.object.rotation.x = p.targetRotX - Math.PI * 0.5 * (1 - eased);
+        p.object.rotation.x = p.targetRotX;
       }
     }
   }
@@ -938,32 +1052,25 @@ export class SceneRenderer {
       this.setWeather(state.weatherId);
     }
 
-    // 1. Pop-Up Papercraft Hinge Unfolding during countdown intro!
-    if (this.popUpDone && state.introProgress01 < 0.95) {
-      this.popUpDone = false;
-    }
-    if (!this.popUpDone) {
-      this.applyPopUpProgress(state.introProgress01);
-    }
-
     const animDt = isRunning ? safeDt : 0;
 
-    // 2. Sync all vehicles, items, props, hazards, projectiles, traps, NPCs
+    // 1. Sync all vehicles, items, props, hazards, projectiles, traps, NPCs
     this.syncDynamicEntities(state, animDt);
 
-    // 3. Update Dynamic Camera Rig
+    // 2. Update Dynamic Camera Rig
     const camFx = this.cameraRig.update(state, animDt, this.elapsedSec);
 
-    // 4. Center sky dome & shadow frustum smoothly around player
+    // 3. Center sky dome & tight shadow frustum 14m ahead of player (snapped to 1m grid!)
     const player = state.racers[state.playerIndex] ?? state.racers[0];
     if (player) {
       this.playerVec.set(player.pos.x, player.pos.y, player.pos.z);
 
-      // Snap directional shadow target to 2m world grid so shadows never shimmer!
-      const snapX = Math.round(player.pos.x * 0.5) * 2;
-      const snapZ = Math.round(player.pos.z * 0.5) * 2;
+      const aheadX = player.pos.x + Math.sin(player.yaw) * 14;
+      const aheadZ = player.pos.z + Math.cos(player.yaw) * 14;
+      const snapX = Math.round(aheadX);
+      const snapZ = Math.round(aheadZ);
       this.sunLight.target.position.set(snapX, player.pos.y, snapZ);
-      this.sunLight.position.set(snapX + 68, player.pos.y + 98, snapZ + 48);
+      this.sunLight.position.set(snapX + 52, player.pos.y + 78, snapZ + 38);
 
       // Update world track animations (MRT train, fountains, Semanggi RGB, Tabebuya, flags)
       if (this.worldTrack) {
@@ -979,7 +1086,7 @@ export class SceneRenderer {
 
     this.skyMesh.position.set(this.camera.position.x, -40, this.camera.position.z);
 
-    // 5. Update Particle System (drift sparks, nitro trails, BHOOM!, rain, Tabebuya petals)
+    // 4. Update Particle System (drift sparks, nitro trails, BHOOM!, rain, Tabebuya petals)
     this.particles.update(
       state,
       this.camera.position,
@@ -987,7 +1094,7 @@ export class SceneRenderer {
       this.elapsedSec,
     );
 
-    // 6. Compute BrumPostShader Uniforms & Render Frame!
+    // 5. Compute BrumPostShader Uniforms & Render Frame!
     const shockwaveAmt = player && player.nitroMode === 'shockwave' ? 1.0 : 0.0;
     const emakCurseAmt =
       player && player.emakCurseTimerMs > 0
@@ -995,12 +1102,12 @@ export class SceneRenderer {
         : 0.0;
     const heatShimmerAmt =
       state.weatherId === 'heat42' && !(player && player.inTunnel)
-        ? 0.48 + (player ? clamp(player.heatLevel, 0, 1) * 0.52 : 0)
+        ? 0.34 + (player ? clamp(player.heatLevel, 0, 1) * 0.42 : 0)
         : 0.0;
 
     // On lower adaptive tiers, bypass FBO blit when no dynamic post FX are active for peak 60 FPS!
     const allowDirectBypass = this.activeTier === '360p' || this.activeTier === '540p';
-    const grainStrength = allowDirectBypass ? 0 : 0.018;
+    const grainStrength = allowDirectBypass ? 0 : 0.004;
 
     this.postShader.render(
       this.renderer,
@@ -1038,6 +1145,12 @@ export class SceneRenderer {
       this.skyTex.dispose();
       this.skyTex = null;
     }
+    if (this.envRT) {
+      this.envRT.dispose();
+      this.envRT = null;
+    }
+    this.scene.environment = null;
+    this.pmremGenerator.dispose();
     this.skyMesh.geometry.dispose();
     this.skyMat.dispose();
     this.particles.dispose();

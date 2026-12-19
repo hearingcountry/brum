@@ -13,6 +13,7 @@ export interface VehicleVisualRig {
 
 interface VehicleInternalRefs {
   frontSteerPivots: THREE.Object3D[];
+  tailLightMats: THREE.MeshStandardMaterial[];
   exhaustFlames: {
     outer: THREE.Mesh;
     inner: THREE.Mesh;
@@ -69,60 +70,8 @@ function shortestAngleDiff(from: number, to: number): number {
   return diff;
 }
 
-/**
- * Extrudes a cloned BufferGeometry along position-averaged vertex normals
- * to produce crisp, seamless comic inverted-hull ink outlines without corner splits.
- */
-function createInvertedHullGeometry(
-  source: THREE.BufferGeometry,
-  thickness: number,
-): THREE.BufferGeometry {
-  const geo = source.clone();
-  const posAttr = geo.getAttribute('position');
-  if (!posAttr) return geo;
-
-  if (!geo.getAttribute('normal')) {
-    geo.computeVertexNormals();
-  }
-  const normAttr = geo.getAttribute('normal');
-  const accum = new Map<string, [number, number, number]>();
-
-  for (let i = 0; i < posAttr.count; i++) {
-    const key = `${Math.round(posAttr.getX(i) * 1000)},${Math.round(posAttr.getY(i) * 1000)},${Math.round(posAttr.getZ(i) * 1000)}`;
-    const existing = accum.get(key);
-    const nx = normAttr.getX(i);
-    const ny = normAttr.getY(i);
-    const nz = normAttr.getZ(i);
-    if (existing) {
-      existing[0] += nx;
-      existing[1] += ny;
-      existing[2] += nz;
-    } else {
-      accum.set(key, [nx, ny, nz]);
-    }
-  }
-
-  for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i);
-    const y = posAttr.getY(i);
-    const z = posAttr.getZ(i);
-    const key = `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`;
-    const sum = accum.get(key)!;
-    const len = Math.hypot(sum[0], sum[1], sum[2]) || 1;
-    posAttr.setXYZ(
-      i,
-      x + (sum[0] / len) * thickness,
-      y + (sum[1] / len) * thickness,
-      z + (sum[2] / len) * thickness,
-    );
-  }
-  posAttr.needsUpdate = true;
-  return geo;
-}
-
 interface BuildCtx {
   inkColor: string;
-  inkMat: THREE.MeshBasicMaterial;
   disposables: VehicleInternalRefs['disposables'];
 }
 
@@ -141,26 +90,124 @@ function trackTex<T extends THREE.Texture>(ctx: BuildCtx, tex: T): T {
   return tex;
 }
 
+/** Realistic glossy automotive paint catching golden sunlight & PMREM sky reflections. */
+function makePaintMat(
+  ctx: BuildCtx,
+  color: string | number,
+  extra: Partial<THREE.MeshStandardMaterialParameters> = {},
+): THREE.MeshStandardMaterial {
+  return trackMat(
+    ctx,
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(color),
+      roughness: 0.28,
+      metalness: 0.35,
+      envMapIntensity: 1.15,
+      flatShading: false,
+      ...extra,
+    }),
+  );
+}
+
+/** Dark reflective automotive tinted windshield & cabin glass. */
+function makeGlassMat(
+  ctx: BuildCtx,
+  transparent = false,
+  opacity = 0.72,
+): THREE.MeshStandardMaterial {
+  return trackMat(
+    ctx,
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#1A2B3C'),
+      roughness: 0.08,
+      metalness: 0.85,
+      envMapIntensity: 1.6,
+      flatShading: false,
+      transparent,
+      opacity: transparent ? opacity : 1.0,
+    }),
+  );
+}
+
+/** Polished chrome trim, exhausts, grilles, and headlight bezels. */
+function makeChromeMat(ctx: BuildCtx, color: string | number = '#DCE4EE'): THREE.MeshStandardMaterial {
+  return trackMat(
+    ctx,
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(color),
+      roughness: 0.18,
+      metalness: 0.88,
+      envMapIntensity: 1.5,
+      flatShading: false,
+    }),
+  );
+}
+
+/** Clean automotive trim / bumper / fabric / wood material (smooth PBR, no cardstock bump). */
+function makeTrimMat(
+  ctx: BuildCtx,
+  color: string | number,
+  roughness = 0.78,
+  metalness = 0.06,
+): THREE.MeshStandardMaterial {
+  return trackMat(
+    ctx,
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(color),
+      roughness,
+      metalness,
+      envMapIntensity: 0.5,
+      flatShading: false,
+    }),
+  );
+}
+
+/** Warm glowing automotive headlight lens material. */
+function makeHeadLightMat(ctx: BuildCtx, color: string = '#FFF7D6'): THREE.MeshStandardMaterial {
+  return trackMat(
+    ctx,
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(color),
+      emissive: new THREE.Color('#FFE8A6'),
+      emissiveIntensity: 1.45,
+      roughness: 0.12,
+      metalness: 0.15,
+      envMapIntensity: 1.2,
+    }),
+  );
+}
+
+/** Reactive brake/taillight lens material registered on refs so braking lights up vividly! */
+function makeTailLightMat(
+  ctx: BuildCtx,
+  refs: VehicleInternalRefs,
+): THREE.MeshStandardMaterial {
+  const mat = trackMat(
+    ctx,
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#A81414'),
+      emissive: new THREE.Color('#FF1E1E'),
+      emissiveIntensity: 0.75,
+      roughness: 0.16,
+      metalness: 0.2,
+      envMapIntensity: 1.1,
+    }),
+  );
+  refs.tailLightMats.push(mat);
+  return mat;
+}
+
 function makeOutlinedMesh(
   ctx: BuildCtx,
   geometry: THREE.BufferGeometry,
   material: THREE.Material,
-  outlineThickness = 0.042,
+  _outlineThickness = 0,
   castShadow = true,
 ): THREE.Mesh {
   trackGeo(ctx, geometry);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = castShadow;
   mesh.receiveShadow = true;
-
-  if (outlineThickness > 0) {
-    const hullGeo = trackGeo(ctx, createInvertedHullGeometry(geometry, outlineThickness));
-    const hull = new THREE.Mesh(hullGeo, ctx.inkMat);
-    hull.name = '__ink_outline';
-    hull.castShadow = false;
-    hull.receiveShadow = false;
-    mesh.add(hull);
-  }
   return mesh;
 }
 
@@ -251,24 +298,45 @@ function buildWheel(
   const spinGroup = new THREE.Group();
   pivot.add(spinGroup);
 
-  const tireMat = trackMat(ctx, createPaperMaterial('#1E222B', { roughness: 0.96 }));
-  const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 16);
+  // Realistic matte dark rubber tire (smooth 20-segment profile)
+  const tireMat = trackMat(
+    ctx,
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#1A1D22'),
+      roughness: 0.92,
+      metalness: 0.04,
+      envMapIntensity: 0.3,
+      flatShading: false,
+    }),
+  );
+  const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 20);
   tireGeo.rotateZ(Math.PI / 2);
-  const tire = makeOutlinedMesh(ctx, tireGeo, tireMat, 0.032, true);
+  const tire = makeOutlinedMesh(ctx, tireGeo, tireMat, 0, true);
   spinGroup.add(tire);
 
-  // Stylized rim disc
-  const rimMat = trackMat(ctx, createPaperMaterial(rimColor, { roughness: 0.65, metalness: 0.15 }));
-  const rimGeo = trackGeo(ctx, new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, width + 0.02, 12));
+  // Bright metallic alloy rim disc
+  const rimMat = trackMat(
+    ctx,
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(rimColor),
+      roughness: 0.25,
+      metalness: 0.78,
+      envMapIntensity: 1.25,
+      flatShading: false,
+    }),
+  );
+  const rimGeo = trackGeo(ctx, new THREE.CylinderGeometry(radius * 0.62, radius * 0.62, width + 0.02, 16));
   rimGeo.rotateZ(Math.PI / 2);
   const rim = new THREE.Mesh(rimGeo, rimMat);
   spinGroup.add(rim);
 
-  // Cross spoke bar so wheel rotation reads vividly at speed!
-  const spokeMat = trackMat(ctx, createPaperMaterial(hubAccent, { roughness: 0.55 }));
-  const spokeGeo = trackGeo(ctx, new THREE.BoxGeometry(width + 0.04, radius * 0.92, radius * 0.18));
-  const spoke = new THREE.Mesh(spokeGeo, spokeMat);
-  spinGroup.add(spoke);
+  // Crisp metallic cross-spokes so wheel rotation reads vividly at speed!
+  const spokeMat = makePaintMat(ctx, hubAccent, { roughness: 0.32, metalness: 0.55 });
+  const spokeGeo = trackGeo(ctx, new THREE.BoxGeometry(width + 0.04, radius * 0.94, radius * 0.16));
+  const spokeA = new THREE.Mesh(spokeGeo, spokeMat);
+  const spokeB = new THREE.Mesh(spokeGeo, spokeMat);
+  spokeB.rotation.x = Math.PI / 2;
+  spinGroup.add(spokeA, spokeB);
 
   // CTR Drift Glow Ring flanking the rim
   const driftRimMat = trackMat(
@@ -281,7 +349,7 @@ function buildWheel(
       depthWrite: false,
     }),
   );
-  const ringGeo = trackGeo(ctx, new THREE.TorusGeometry(radius * 0.72, 0.042, 8, 18));
+  const ringGeo = trackGeo(ctx, new THREE.TorusGeometry(radius * 0.72, 0.042, 8, 20));
   ringGeo.rotateY(Math.PI / 2);
   const ringL = new THREE.Mesh(ringGeo, driftRimMat);
   ringL.position.x = width * 0.54;
@@ -554,6 +622,7 @@ function buildSharedStatusEffects(
 
 function addHeadlightsAndTaillights(
   ctx: BuildCtx,
+  refs: VehicleInternalRefs,
   parent: THREE.Group,
   halfX: number,
   frontY: number,
@@ -562,20 +631,29 @@ function addHeadlightsAndTaillights(
   rearZ: number,
   size = 0.16,
 ): void {
-  const headMat = trackMat(
+  const headMat = makeHeadLightMat(ctx);
+  const headHaloMat = trackMat(
     ctx,
-    new THREE.MeshBasicMaterial({ color: '#FFF7CC' }),
+    new THREE.MeshBasicMaterial({
+      color: '#FFF2B8',
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
   );
-  const tailMat = trackMat(
-    ctx,
-    new THREE.MeshBasicMaterial({ color: '#FF2A2A' }),
-  );
+  const tailMat = makeTailLightMat(ctx, refs);
   const headGeo = trackGeo(ctx, new THREE.BoxGeometry(size * 1.4, size, 0.08));
+  const haloGeo = trackGeo(ctx, new THREE.SphereGeometry(size * 1.15, 8, 6));
   const tailGeo = trackGeo(ctx, new THREE.BoxGeometry(size * 1.5, size * 0.9, 0.08));
   for (const s of [-1, 1]) {
     const hl = new THREE.Mesh(headGeo, headMat);
     hl.position.set(s * halfX, frontY, frontZ);
-    parent.add(hl);
+    const halo = new THREE.Mesh(haloGeo, headHaloMat);
+    halo.scale.set(1.2, 0.85, 0.5);
+    halo.position.set(s * halfX, frontY, frontZ + 0.05);
+    parent.add(hl, halo);
+
     const tl = new THREE.Mesh(tailGeo, tailMat);
     tl.position.set(s * halfX, rearY, rearZ);
     parent.add(tl);
@@ -609,11 +687,11 @@ function buildBajajTurbo(
   wheels: THREE.Object3D[],
   refs: VehicleInternalRefs,
 ): void {
-  const bodyMat = trackMat(ctx, createPaperMaterial('#0095D9'));
-  const roofMat = trackMat(ctx, createPaperMaterial('#F5C400'));
-  const accentMat = trackMat(ctx, createPaperMaterial('#FF5C2B'));
-  const chromeMat = trackMat(ctx, createPaperMaterial('#DCE4EE', { foil: true, roughness: 0.35, metalness: 0.4 }));
-  const glassMat = trackMat(ctx, createPaperMaterial('#89E0FF', { foil: true, transparent: true, opacity: 0.65 }));
+  const bodyMat = makePaintMat(ctx, '#008FD4');
+  const roofMat = makePaintMat(ctx, '#F2BE00', { roughness: 0.42, metalness: 0.18 });
+  const accentMat = makePaintMat(ctx, '#FF5C2B');
+  const chromeMat = makeChromeMat(ctx, '#DCE4EE');
+  const glassMat = makeGlassMat(ctx, true, 0.62);
 
   // Lower rounded tub
   const lowerTub = makeOutlinedMesh(ctx, new THREE.BoxGeometry(1.56, 0.68, 2.2), bodyMat, 0.045);
@@ -689,19 +767,19 @@ function buildBajajTurbo(
   bodyGroup.add(driver);
 
   // Rear turbo twin exhausts + plate B 2026 BRM
-  const pipeMat = trackMat(ctx, createPaperMaterial('#39414E', { foil: true }));
-  const pipeGeo = trackGeo(ctx, new THREE.CylinderGeometry(0.09, 0.12, 0.5, 8));
+  const pipeMat = makeChromeMat(ctx, '#8A96A8');
+  const pipeGeo = trackGeo(ctx, new THREE.CylinderGeometry(0.09, 0.12, 0.5, 10));
   pipeGeo.rotateX(Math.PI / 2);
   for (const sx of [-0.42, 0.42]) {
-    const pipe = makeOutlinedMesh(ctx, pipeGeo.clone(), pipeMat, 0.02, false);
+    const pipe = makeOutlinedMesh(ctx, pipeGeo.clone(), pipeMat, 0, false);
     pipe.position.set(sx, 0.42, -1.36);
     bodyGroup.add(pipe);
     addExhaustFlame(ctx, bodyGroup, refs, new THREE.Vector3(sx, 0.42, -1.58), 0.16, 1.1);
   }
   addLicensePlate(ctx, bodyGroup, 'B 2026 BRM', new THREE.Vector3(0, 0.64, -1.31));
 
-  // Rear taillights
-  const tailMat = trackMat(ctx, new THREE.MeshBasicMaterial({ color: '#FF2A2A' }));
+  // Reactive rear brake/taillights
+  const tailMat = makeTailLightMat(ctx, refs);
   for (const sx of [-0.58, 0.58]) {
     const tl = new THREE.Mesh(trackGeo(ctx, new THREE.BoxGeometry(0.22, 0.14, 0.08)), tailMat);
     tl.position.set(sx, 0.86, -1.29);
@@ -731,11 +809,11 @@ function buildAngkotLyn(
   wheels: THREE.Object3D[],
   refs: VehicleInternalRefs,
 ): void {
-  const blueMat = trackMat(ctx, createPaperMaterial('#1E78C8'));
-  const creamMat = trackMat(ctx, createPaperMaterial('#F8F6F0'));
-  const yellowMat = trackMat(ctx, createPaperMaterial('#FFCB2B'));
-  const glassMat = trackMat(ctx, createPaperMaterial('#2B4B6F', { foil: true, roughness: 0.22 }));
-  const darkMat = trackMat(ctx, createPaperMaterial('#1D222D'));
+  const blueMat = makePaintMat(ctx, '#1B74C4');
+  const creamMat = makePaintMat(ctx, '#F4F1EA', { roughness: 0.34, metalness: 0.25 });
+  const yellowMat = makePaintMat(ctx, '#F7C424');
+  const glassMat = makeGlassMat(ctx, true, 0.72);
+  const darkMat = makeTrimMat(ctx, '#1D222D', 0.76, 0.1);
 
   // Main boxy lower van body
   const lower = makeOutlinedMesh(ctx, new THREE.BoxGeometry(1.86, 0.86, 3.85), blueMat, 0.048);
@@ -815,7 +893,7 @@ function buildAngkotLyn(
   bumperR.position.set(0, 0.42, -1.95);
   bodyGroup.add(bumperF, bumperR);
 
-  addHeadlightsAndTaillights(ctx, bodyGroup, 0.64, 0.78, 1.94, 0.78, -1.94, 0.18);
+  addHeadlightsAndTaillights(ctx, refs, bodyGroup, 0.64, 0.78, 1.94, 0.78, -1.94, 0.18);
   addLicensePlate(ctx, bodyGroup, 'L 1945 LYN', new THREE.Vector3(0, 0.62, -1.97));
   addExhaustFlame(ctx, bodyGroup, refs, new THREE.Vector3(-0.52, 0.36, -2.06), 0.17, 1.15);
   addExhaustFlame(ctx, bodyGroup, refs, new THREE.Vector3(0.52, 0.36, -2.06), 0.17, 1.15);
@@ -842,11 +920,11 @@ function buildTahuBulat(
   wheels: THREE.Object3D[],
   refs: VehicleInternalRefs,
 ): void {
-  const orangeMat = trackMat(ctx, createPaperMaterial('#F29F05'));
-  const blueMat = trackMat(ctx, createPaperMaterial('#2B59C3'));
-  const woodMat = trackMat(ctx, createPaperMaterial('#9C6639'));
-  const ironMat = trackMat(ctx, createPaperMaterial('#22262E', { roughness: 0.7, metalness: 0.3 }));
-  const glassMat = trackMat(ctx, createPaperMaterial('#35567D', { foil: true }));
+  const orangeMat = makePaintMat(ctx, '#EE9B06');
+  const blueMat = makePaintMat(ctx, '#2856BD');
+  const woodMat = makeTrimMat(ctx, '#9C6639', 0.84, 0.04);
+  const ironMat = makeChromeMat(ctx, '#383E4A');
+  const glassMat = makeGlassMat(ctx, true, 0.72);
 
   // Forward cab
   const cab = makeOutlinedMesh(ctx, new THREE.BoxGeometry(1.88, 1.38, 1.56), blueMat, 0.046);
@@ -953,7 +1031,7 @@ function buildTahuBulat(
   driver.position.set(-0.36, 1.0, 1.48);
   bodyGroup.add(driver);
 
-  addHeadlightsAndTaillights(ctx, bodyGroup, 0.66, 0.82, 2.05, 0.72, -2.11, 0.18);
+  addHeadlightsAndTaillights(ctx, refs, bodyGroup, 0.66, 0.82, 2.05, 0.72, -2.11, 0.18);
   addLicensePlate(ctx, bodyGroup, 'D 500 TAHU', new THREE.Vector3(0, 0.62, -2.12));
   addExhaustFlame(ctx, bodyGroup, refs, new THREE.Vector3(-0.56, 0.42, -2.18), 0.19, 1.25);
   addExhaustFlame(ctx, bodyGroup, refs, new THREE.Vector3(0.56, 0.42, -2.18), 0.19, 1.25);
@@ -979,10 +1057,10 @@ function buildMaticEmak(
   wheels: THREE.Object3D[],
   refs: VehicleInternalRefs,
 ): void {
-  const redMat = trackMat(ctx, createPaperMaterial('#E63963'));
-  const creamMat = trackMat(ctx, createPaperMaterial('#FFF3E6'));
-  const darkMat = trackMat(ctx, createPaperMaterial('#22202A'));
-  const goldMat = trackMat(ctx, createPaperMaterial('#FFBF00'));
+  const redMat = makePaintMat(ctx, '#E23560');
+  const creamMat = makePaintMat(ctx, '#FAF0E2', { roughness: 0.34, metalness: 0.24 });
+  const darkMat = makeTrimMat(ctx, '#22202A', 0.82, 0.08);
+  const goldMat = makePaintMat(ctx, '#F5B800', { roughness: 0.45, metalness: 0.3 });
 
   // Lean pivot for scooter + Emak rider
   const riderPivot = new THREE.Group();
@@ -1086,10 +1164,10 @@ function buildMaticEmak(
   rightHalo.position.copy(rightLamp.position);
   rightHalo.visible = false;
 
-  // Center brake lamp
+  // Center reactive brake lamp
   const tailCenter = new THREE.Mesh(
     trackGeo(ctx, new THREE.BoxGeometry(0.32, 0.16, 0.1)),
-    trackMat(ctx, new THREE.MeshBasicMaterial({ color: '#FF2A2A' })),
+    makeTailLightMat(ctx, refs),
   );
   tailCenter.position.set(0, 0.84, -1.19);
   riderPivot.add(leftLamp, leftHalo, rightLamp, rightHalo, tailCenter);
@@ -1123,10 +1201,10 @@ function buildPajeronerStrobo(
   wheels: THREE.Object3D[],
   refs: VehicleInternalRefs,
 ): void {
-  const hullMat = trackMat(ctx, createPaperMaterial('#1A1F2B', { roughness: 0.65, metalness: 0.22 }));
-  const chromeMat = trackMat(ctx, createPaperMaterial('#D0D8E4', { foil: true, roughness: 0.28, metalness: 0.65 }));
-  const glassMat = trackMat(ctx, createPaperMaterial('#101520', { foil: true, roughness: 0.18, metalness: 0.4 }));
-  const skidMat = trackMat(ctx, createPaperMaterial('#8C97A8', { roughness: 0.6, metalness: 0.3 }));
+  const hullMat = makePaintMat(ctx, '#181E2A', { roughness: 0.22, metalness: 0.48, envMapIntensity: 1.35 });
+  const chromeMat = makeChromeMat(ctx, '#D8E0EB');
+  const glassMat = makeGlassMat(ctx, false);
+  const skidMat = makeChromeMat(ctx, '#9AA5B6');
 
   // Muscular wide SUV lower body
   const lower = makeOutlinedMesh(ctx, new THREE.BoxGeometry(2.08, 0.82, 4.55), hullMat, 0.05);
@@ -1158,14 +1236,14 @@ function buildPajeronerStrobo(
   skid.position.set(0, 0.46, 2.3);
   bodyGroup.add(grille, skid);
 
-  // Angry cyan-white DRL headlights + bold red taillights
-  const drlMat = trackMat(ctx, new THREE.MeshBasicMaterial({ color: '#E0F7FF' }));
+  // Angry cyan-white DRL headlights + bold reactive red brake/taillights
+  const drlMat = makeHeadLightMat(ctx, '#E4F8FF');
   for (const sx of [-0.74, 0.74]) {
     const drl = new THREE.Mesh(trackGeo(ctx, new THREE.BoxGeometry(0.42, 0.14, 0.12)), drlMat);
     drl.position.set(sx, 1.06, 2.28);
     bodyGroup.add(drl);
   }
-  const tailMat = trackMat(ctx, new THREE.MeshBasicMaterial({ color: '#FF1E3C' }));
+  const tailMat = makeTailLightMat(ctx, refs);
   for (const sx of [-0.78, 0.78]) {
     const tl = new THREE.Mesh(trackGeo(ctx, new THREE.BoxGeometry(0.32, 0.46, 0.1)), tailMat);
     tl.position.set(sx, 0.96, -2.28);
@@ -1248,9 +1326,9 @@ function buildOjolGacor(
   wheels: THREE.Object3D[],
   refs: VehicleInternalRefs,
 ): void {
-  const greenMat = trackMat(ctx, createPaperMaterial('#00AA13'));
-  const darkMat = trackMat(ctx, createPaperMaterial('#1B1F23'));
-  const limeMat = trackMat(ctx, createPaperMaterial('#B6FF2E', { emissive: '#84CC16', emissiveIntensity: 0.25 }));
+  const greenMat = makePaintMat(ctx, '#00A814');
+  const darkMat = makeTrimMat(ctx, '#1B1F24', 0.72, 0.15);
+  const limeMat = makePaintMat(ctx, '#B0FA28', { emissive: '#6FB814', emissiveIntensity: 0.25 });
 
   const bikePivot = new THREE.Group();
   bodyGroup.add(bikePivot);
@@ -1303,10 +1381,10 @@ function buildOjolGacor(
   backLabel.rotation.y = Math.PI;
   bikePivot.add(backLabel);
 
-  // Rear taillight + plate + sport muffler flame
+  // Rear reactive taillight + plate + sport muffler flame
   const tl = new THREE.Mesh(
     trackGeo(ctx, new THREE.BoxGeometry(0.28, 0.12, 0.08)),
-    trackMat(ctx, new THREE.MeshBasicMaterial({ color: '#FF2A2A' })),
+    makeTailLightMat(ctx, refs),
   );
   tl.position.set(0, 0.84, -1.12);
   bikePivot.add(tl);
@@ -1333,10 +1411,10 @@ function buildLcgcScbd(
   wheels: THREE.Object3D[],
   refs: VehicleInternalRefs,
 ): void {
-  const whiteMat = trackMat(ctx, createPaperMaterial('#F4F6FA', { roughness: 0.78 }));
-  const darkMat = trackMat(ctx, createPaperMaterial('#1D2230'));
-  const cyanMat = trackMat(ctx, createPaperMaterial('#00E5FF', { emissive: '#00E5FF', emissiveIntensity: 0.35 }));
-  const glassMat = trackMat(ctx, createPaperMaterial('#22304A', { foil: true, roughness: 0.2 }));
+  const whiteMat = makePaintMat(ctx, '#F2F5FA', { roughness: 0.24, metalness: 0.34, envMapIntensity: 1.25 });
+  const darkMat = makePaintMat(ctx, '#1D2230', { roughness: 0.32, metalness: 0.4 });
+  const cyanMat = makePaintMat(ctx, '#00E0FA', { emissive: '#00C8E0', emissiveIntensity: 0.35 });
+  const glassMat = makeGlassMat(ctx, true, 0.72);
 
   // Compact modern city hatchback lower body
   const lower = makeOutlinedMesh(ctx, new THREE.BoxGeometry(1.84, 0.66, 3.78), whiteMat, 0.044);
@@ -1406,7 +1484,7 @@ function buildLcgcScbd(
   evBadge.rotation.y = Math.PI;
   bodyGroup.add(evBadge);
 
-  addHeadlightsAndTaillights(ctx, bodyGroup, 0.66, 0.78, 1.9, 0.82, -1.9, 0.16);
+  addHeadlightsAndTaillights(ctx, refs, bodyGroup, 0.66, 0.78, 1.9, 0.82, -1.9, 0.16);
   addLicensePlate(ctx, bodyGroup, 'B 999 SCBD', new THREE.Vector3(-0.2, 0.62, -1.91));
   addExhaustFlame(ctx, bodyGroup, refs, new THREE.Vector3(-0.56, 0.38, -1.98), 0.17, 1.25);
   addExhaustFlame(ctx, bodyGroup, refs, new THREE.Vector3(0.56, 0.38, -1.98), 0.17, 1.25);
@@ -1432,10 +1510,10 @@ function buildSoundHoreg(
   wheels: THREE.Object3D[],
   refs: VehicleInternalRefs,
 ): void {
-  const redMat = trackMat(ctx, createPaperMaterial('#FF3B30'));
-  const yellowMat = trackMat(ctx, createPaperMaterial('#FFD60A'));
-  const darkMat = trackMat(ctx, createPaperMaterial('#16131D'));
-  const glassMat = trackMat(ctx, createPaperMaterial('#2B1D3D', { foil: true }));
+  const redMat = makePaintMat(ctx, '#EE352A');
+  const yellowMat = makePaintMat(ctx, '#F7CE08');
+  const darkMat = makeTrimMat(ctx, '#18151F', 0.65, 0.22);
+  const glassMat = makeGlassMat(ctx, true, 0.74);
 
   // Rugged East Java truck cab
   const cab = makeOutlinedMesh(ctx, new THREE.BoxGeometry(2.08, 1.48, 1.65), redMat, 0.05);
@@ -1526,7 +1604,7 @@ function buildSoundHoreg(
   refs.horegCones = horegCones;
   refs.horegLedMats = horegLedMats;
 
-  addHeadlightsAndTaillights(ctx, bodyGroup, 0.74, 0.86, 2.47, 0.72, -2.57, 0.2);
+  addHeadlightsAndTaillights(ctx, refs, bodyGroup, 0.74, 0.86, 2.47, 0.72, -2.57, 0.2);
   addLicensePlate(ctx, bodyGroup, 'N 100 HRG', new THREE.Vector3(0, 0.58, -2.58), 0.64, 0.22);
   addExhaustFlame(ctx, bodyGroup, refs, new THREE.Vector3(-0.74, 0.48, -2.62), 0.24, 1.5);
   addExhaustFlame(ctx, bodyGroup, refs, new THREE.Vector3(0.74, 0.48, -2.62), 0.24, 1.5);
@@ -1568,6 +1646,9 @@ const COLOR_DRIFT_3 = new THREE.Color('#00F0FF');
 const COLOR_AMBER_ON = new THREE.Color('#FFB703');
 const COLOR_AMBER_OFF = new THREE.Color('#4A2C00');
 
+const COLOR_TAIL_IDLE = new THREE.Color('#A81414');
+const COLOR_TAIL_BRAKE = new THREE.Color('#FF4242');
+
 export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
   const def = VEHICLES_BY_ID[vehicleId];
   const root = new THREE.Group();
@@ -1584,15 +1665,8 @@ export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
     textures: [],
   };
 
-  const inkMat = new THREE.MeshBasicMaterial({
-    color: def.colors.ink,
-    side: THREE.BackSide,
-  });
-  disposables.materials.push(inkMat);
-
   const ctx: BuildCtx = {
     inkColor: def.colors.ink,
-    inkMat,
     disposables,
   };
 
@@ -1618,6 +1692,7 @@ export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
 
   const refs: VehicleInternalRefs = {
     frontSteerPivots: [],
+    tailLightMats: [],
     exhaustFlames: [],
     driftRims: [],
     ...statusEffects,
@@ -1669,7 +1744,7 @@ export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
     root.rotation.x = -(state.pitch + state.stuntPitchAngle);
     root.rotation.z = -(state.roll + state.stuntRollAngle);
 
-    // 2. Infer real visual steering from actual yaw rate (sign-proof!)
+    // 2. Accurate visual steering: prefer live state.steerVisual when available, else infer from yaw rate
     let yawRate = 0;
     if (refs.hasPrevYaw) {
       yawRate = shortestAngleDiff(refs.prevYaw, state.yaw) / safeDt;
@@ -1677,11 +1752,24 @@ export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
     refs.prevYaw = state.yaw;
     refs.hasPrevYaw = true;
 
-    const targetSteer = clamp(yawRate * 0.26, -0.45, 0.45);
-    refs.smoothedSteer += (targetSteer - refs.smoothedSteer) * clamp(safeDt * 12, 0, 1);
+    const targetSteer =
+      state.steerVisual !== undefined
+        ? clamp(-state.steerVisual * 0.42, -0.45, 0.45)
+        : clamp(yawRate * 0.26, -0.45, 0.45);
+    refs.smoothedSteer += (targetSteer - refs.smoothedSteer) * clamp(safeDt * 14, 0, 1);
 
     for (const pivot of refs.frontSteerPivots) {
       pivot.rotation.y = refs.smoothedSteer;
+    }
+
+    // 2b. Reactive brake lights! Brighten taillights vividly when braking
+    const isBraking = (state.brake ?? 0) > 0.1;
+    const targetTailIntensity = isBraking ? 3.2 : 0.75;
+    const targetTailCol = isBraking ? COLOR_TAIL_BRAKE : COLOR_TAIL_IDLE;
+    for (let i = 0; i < refs.tailLightMats.length; i++) {
+      const tm = refs.tailLightMats[i]!;
+      tm.emissiveIntensity = targetTailIntensity;
+      tm.color.copy(targetTailCol);
     }
 
     // 3. Spin all wheels forward along +Z
@@ -1936,37 +2024,26 @@ export function createGhostVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
     color: '#00F0FF',
     emissive: '#00C8FF',
     emissiveIntensity: 0.55,
-    roughness: 0.4,
-    metalness: 0.1,
+    roughness: 0.25,
+    metalness: 0.35,
+    envMapIntensity: 1.2,
     transparent: true,
     opacity: 0.36,
     depthWrite: false,
-    flatShading: true,
-  });
-  const ghostOutlineMat = new THREE.MeshBasicMaterial({
-    color: '#FFD166',
-    side: THREE.BackSide,
-    transparent: true,
-    opacity: 0.42,
-    depthWrite: false,
+    flatShading: false,
   });
 
   rig.root.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       obj.castShadow = false;
       obj.receiveShadow = false;
-      if (obj.name === '__ink_outline') {
-        obj.material = ghostOutlineMat;
-      } else {
-        obj.material = ghostBodyMat;
-      }
+      obj.material = ghostBodyMat;
     }
   });
 
   const baseDispose = rig.dispose;
   rig.dispose = () => {
     ghostBodyMat.dispose();
-    ghostOutlineMat.dispose();
     baseDispose();
   };
 

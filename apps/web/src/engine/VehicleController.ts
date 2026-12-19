@@ -16,8 +16,14 @@ import type { AudioCueEvent } from '../contracts';
 import { RapierWorld, sampleGroundHeight } from './RapierWorld';
 
 export const FIXED_DT = 1 / 60;
-const MAX_SPEED_CAP_MS = 84; // ~302 km/h peak burst cap (well within anti-cheat ceiling)
+const MAX_SPEED_CAP_MS = 68; // ~245 km/h peak burst cap (Blue Fire + Shockwave)
 const TWO_PI = Math.PI * 2;
+
+// 5-speed automatic virtual transmission speed bands (normalized to 40 m/s base cruise)
+const GEAR_MIN_BASE = [0, 9.0, 17.5, 26.0, 34.5] as const;
+const GEAR_MAX_BASE = [10.8, 19.6, 28.5, 36.8, 56.0] as const;
+const GEAR_UP_BASE = [10.4, 19.0, 27.8, 35.8, 999] as const;
+const GEAR_DOWN_BASE = [-999, 8.2, 16.0, 24.2, 32.0] as const;
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -73,9 +79,22 @@ export interface VehicleAuxState {
   /** Subtle spring-damper suspension offset (meters) */
   suspensionY: number;
   suspensionVelY: number;
-  /** Smoothed chassis visual lean */
+  /** Smoothed chassis visual lean & spring-damper velocities */
   bodyRoll: number;
+  bodyRollVel: number;
   bodyPitch: number;
+  bodyPitchVel: number;
+  /** Progressive smoothed steering input [-1..1] */
+  smoothedSteer: number;
+  /** 5-speed automatic virtual transmission state */
+  gear: 1 | 2 | 3 | 4 | 5;
+  rpm01: number;
+  shiftCooldownMs: number;
+  shiftNodTimerMs: number;
+  /** Smoothed longitudinal acceleration (m/s^2) for squat/dive weight transfer */
+  longAccel: number;
+  /** Idle/rev animation phase accumulator (seconds) */
+  idleTimeSec: number;
   /** Slipstream charging tracker */
   slipstreamTimerMs: number;
 }
@@ -104,7 +123,7 @@ export interface VehicleStepContext {
   onRacerFinish: (racer: VehicleSimState) => void;
 }
 
-export function createAuxState(initialS: number): VehicleAuxState {
+export function createAuxState(initialS: number, slot: number = 0): VehicleAuxState {
   return {
     driftBoostChain: 0,
     driftGraceMs: 0,
@@ -139,7 +158,16 @@ export function createAuxState(initialS: number): VehicleAuxState {
     suspensionY: 0,
     suspensionVelY: 0,
     bodyRoll: 0,
+    bodyRollVel: 0,
     bodyPitch: 0,
+    bodyPitchVel: 0,
+    smoothedSteer: 0,
+    gear: 1,
+    rpm01: 0.14,
+    shiftCooldownMs: 0,
+    shiftNodTimerMs: 0,
+    longAccel: 0,
+    idleTimeSec: slot * 0.73,
     slipstreamTimerMs: 0,
   };
 }
@@ -225,9 +253,18 @@ export function createInitialVehicleState(params: {
     driftTier3Count: 0,
     buswayTimeMs: 0,
     fountainJumps: 0,
+    throttle: 0,
+    brake: 0,
+    steerVisual: 0,
+    gear: 1,
+    rpm01: 0.14,
+    latSlipMs: 0,
   };
 
-  return { state, aux: createAuxState(startS) };
+  const aux = createAuxState(startS, slot);
+  aux.bodyPitch = smp.pitch;
+  aux.bodyRoll = smp.bank;
+  return { state, aux };
 }
 
 /**
@@ -289,9 +326,9 @@ export class VehicleController {
     state.pos.x = world.x;
     state.pos.y = ground.height + 0.35;
     state.pos.z = world.z;
-    state.vel.x = smp.tangent.x * 14;
+    state.vel.x = smp.tangent.x * 12;
     state.vel.y = 0;
-    state.vel.z = smp.tangent.z * 14;
+    state.vel.z = smp.tangent.z * 12;
     state.yaw = smp.yaw;
     state.pitch = smp.pitch;
     state.roll = smp.bank;
@@ -307,10 +344,27 @@ export class VehicleController {
     state.airborneTimeMs = 0;
     state.stunTimerMs = 0;
     state.wrongWay = false;
+    state.speedMs = 12;
+    state.throttle = 0;
+    state.brake = 0;
+    state.steerVisual = 0;
+    state.gear = 2;
+    state.rpm01 = 0.45;
+    state.latSlipMs = 0;
     aux.activeBarrelRoll = false;
     aux.wrongWayTimerMs = 0;
     aux.suspensionY = 0;
     aux.suspensionVelY = 0;
+    aux.smoothedSteer = 0;
+    aux.gear = 2;
+    aux.rpm01 = 0.45;
+    aux.shiftCooldownMs = 200;
+    aux.shiftNodTimerMs = 0;
+    aux.longAccel = 0;
+    aux.bodyPitch = smp.pitch;
+    aux.bodyPitchVel = 0;
+    aux.bodyRoll = smp.bank;
+    aux.bodyRollVel = 0;
   }
 
   /**
@@ -320,12 +374,12 @@ export class VehicleController {
     state: VehicleSimState,
     ctx: VehicleStepContext,
   ): void {
-    grantFireReserve(state, 1, 2100, 14);
+    grantFireReserve(state, 1, 2200, 8.5);
     addNitro(state, 12);
     if (state.isPlayer) {
       ctx.emitAudio({ kind: 'drift-stage-2', intensity: 0.9, pitch: 1.08 });
       ctx.emitCallout('START GACOR!!', 'API KUNING AKTIF', '#FFC632', 1400, 1.15);
-      ctx.addShake(0.28);
+      ctx.addShake(0.24);
     }
   }
 
@@ -339,7 +393,8 @@ export class VehicleController {
     ctx: VehicleStepContext,
     dt: number = FIXED_DT,
   ): void {
-    const dtMs = dt * 1000;
+    const safeDt = Math.max(1e-4, dt);
+    const dtMs = safeDt * 1000;
     const def = getVehicle(state.vehicleId);
     const tuning = def.physicsTuning;
     const { circuit, spline, weatherId } = ctx;
@@ -355,18 +410,45 @@ export class VehicleController {
     aux.wallGrindCooldownMs = Math.max(0, aux.wallGrindCooldownMs - dtMs);
     aux.stunInvulnMs = Math.max(0, aux.stunInvulnMs - dtMs);
     aux.nitroMinBurnMs = Math.max(0, aux.nitroMinBurnMs - dtMs);
+    aux.shiftCooldownMs = Math.max(0, aux.shiftCooldownMs - dtMs);
+    aux.shiftNodTimerMs = Math.max(0, aux.shiftNodTimerMs - dtMs);
 
     for (const [padId, rem] of aux.boostPadCooldowns) {
       if (rem <= dtMs) aux.boostPadCooldowns.delete(padId);
       else aux.boostPadCooldowns.set(padId, rem - dtMs);
     }
 
-    // Countdown hold: engine idle bounce only, stay locked on starting grid
+    // Preview & Countdown hold: locked on starting grid, live idle RPM hum & throttle revving!
     if (!ctx.racingActive) {
       state.vel.x = 0;
       state.vel.y = 0;
       state.vel.z = 0;
       state.speedMs = 0;
+
+      const throttle = clamp(input.throttle, 0, 1);
+      const brake = clamp(input.brake, 0, 1);
+      const rawSteer = clamp(input.steer, -1, 1);
+      const steerRate = Math.abs(rawSteer) > Math.abs(aux.smoothedSteer) ? 11.5 : 16.5;
+      aux.smoothedSteer = lerp(aux.smoothedSteer, rawSteer, 1 - Math.exp(-steerRate * safeDt));
+
+      aux.idleTimeSec += safeDt;
+      const idleHum = Math.sin(aux.idleTimeSec * 20) * 0.014;
+      const targetRpm = throttle > 0.05 ? lerp(0.16, 0.88, throttle) + idleHum : 0.14 + idleHum;
+      const rpmRate = throttle > 0.05 ? 9.5 : 6.2;
+      aux.rpm01 = clamp(lerp(aux.rpm01, targetRpm, 1 - Math.exp(-rpmRate * safeDt)), 0.1, 0.94);
+      aux.gear = 1;
+
+      // Subtle engine rev torque squat/rock on the grid
+      const revSquat = throttle > 0.08 ? 0.016 * throttle + Math.sin(aux.idleTimeSec * 30) * 0.006 * throttle : 0;
+      state.pitch = aux.bodyPitch + revSquat;
+      state.roll = aux.bodyRoll;
+
+      state.throttle = throttle;
+      state.brake = brake;
+      state.steerVisual = aux.smoothedSteer;
+      state.gear = aux.gear;
+      state.rpm01 = aux.rpm01;
+      state.latSlipMs = 0;
       return;
     }
 
@@ -374,15 +456,21 @@ export class VehicleController {
     if (input.resetJustPressed && !state.finished) {
       this.resetToTrack(state, aux, circuit, spline);
       if (state.isPlayer) {
-        ctx.emitAudio({ kind: 'paper-popup', intensity: 0.7 });
+        ctx.emitAudio({ kind: 'hop', intensity: 0.55 });
         ctx.emitCallout('BALIK KE JALUR!', 'GASPOL LAGI', '#38BDF8', 1000, 0.95);
       }
       return;
     }
 
-    // Decrement status timers
+    // Decrement status timers (grant post-stun invulnerability cleanly when any stun expires!)
     if (state.shieldTimerMs > 0) state.shieldTimerMs = Math.max(0, state.shieldTimerMs - dtMs);
-    if (state.stunTimerMs > 0) state.stunTimerMs = Math.max(0, state.stunTimerMs - dtMs);
+    const wasStunned = state.stunTimerMs > 0;
+    if (state.stunTimerMs > 0) {
+      state.stunTimerMs = Math.max(0, state.stunTimerMs - dtMs);
+      if (state.stunTimerMs === 0 && wasStunned) {
+        aux.stunInvulnMs = Math.max(aux.stunInvulnMs, 2600);
+      }
+    }
     if (state.emakCurseTimerMs > 0) {
       state.emakCurseTimerMs = Math.max(0, state.emakCurseTimerMs - dtMs);
     }
@@ -440,12 +528,24 @@ export class VehicleController {
       }
     }
 
-    // Weather modifiers
+    // Weather modifiers (Yueling Overland style tactile grip & braking distance!)
     const isRain = weatherId === 'rain';
     const isHeat42 = weatherId === 'heat42';
-    const weatherGripMult = isRain ? 0.89 : isHeat42 ? 1.04 : 1.0;
-    const weatherDriftGripMult = isRain ? 0.84 : 1.0;
+    const weatherGripMult = isRain ? 0.84 : isHeat42 ? 1.06 : 1.0;
+    const weatherBrakeMult = isRain ? 0.78 : isHeat42 ? 1.05 : 1.0;
+    const weatherDriftGripMult = isRain ? 0.72 : 1.0;
+    const weatherTurnMult = isRain ? 0.9 : isHeat42 ? 1.04 : 1.0;
     const weatherDriftChargeMult = isRain ? 1.18 : 1.0;
+
+    // Progressive steering ramp (fast turn-in, crisp return-to-center, front-wheel weight feel)
+    const isTurningFurther =
+      Math.abs(effectiveSteer) > Math.abs(aux.smoothedSteer) &&
+      (aux.smoothedSteer === 0 || Math.sign(effectiveSteer) === Math.sign(aux.smoothedSteer));
+    const steerRate = isTurningFurther ? (isRain ? 10.0 : 11.5) : 16.5;
+    aux.smoothedSteer = lerp(aux.smoothedSteer, effectiveSteer, 1 - Math.exp(-steerRate * safeDt));
+    if (Math.abs(aux.smoothedSteer) < 0.002 && Math.abs(effectiveSteer) < 0.002) {
+      aux.smoothedSteer = 0;
+    }
 
     // Sample track projection & 4-corner ground elevation
     const proj = spline.projectWorldToSpline(state.pos, state.splineS);
@@ -467,23 +567,49 @@ export class VehicleController {
 
     // Check stunned state
     const isStunned = state.stunTimerMs > 0;
+    const currentSpeed = Math.max(state.speedMs, Math.hypot(state.vel.x, state.vel.z));
 
     // ------------------------------------------------------------------
-    // 1. CTR HOP & 3-STAGE POWER-SLIDE DRIFT
+    // 1. INSTANT CTR POWER-SLIDE DRIFT & TACTICAL HOP
     // ------------------------------------------------------------------
     if (state.grounded && !isStunned) {
-      // Hop execution (clears polisi tidur, potholes, and grants ramp lip-boost!)
-      if (aux.hopBufferMs > 0 && aux.hopCooldownMs <= 0) {
+      const onRampLip = Boolean(groundCenter.onRamp && groundCenter.rampProgress01 >= 0.55);
+      const wantsInstantDrift =
+        !state.drifting &&
+        input.hopHeld &&
+        Math.abs(effectiveSteer) > 0.14 &&
+        currentSpeed > 10 &&
+        state.spin360TimerMs <= 0 &&
+        !onRampLip;
+
+      if (wantsInstantDrift) {
+        // Enter CTR drift IMMEDIATELY on the first tick without launching airborne!
+        state.drifting = true;
+        state.driftDir = effectiveSteer > 0 ? 1 : -1;
+        state.driftGauge = 0.08;
+        state.driftStage = 0;
+        aux.driftBoostChain = 0;
+        aux.hopBufferMs = 0;
+        aux.suspensionVelY = 1.6; // crisp visual suspension pop
+        if (state.isPlayer) {
+          ctx.emitAudio({ kind: 'hop', intensity: 0.55 });
+        }
+      } else if (
+        aux.hopBufferMs > 0 &&
+        aux.hopCooldownMs <= 0 &&
+        !state.drifting &&
+        (Math.abs(effectiveSteer) <= 0.14 || onRampLip)
+      ) {
+        // Physical Hop (clears polisi tidur, potholes, and grabs ramp Lip Boost!)
         const hopVel = tuning.hopImpulseMs * 0.74;
         state.vel.y = Math.max(state.vel.y, hopVel);
         state.grounded = false;
         aux.hopBufferMs = 0;
         aux.hopCooldownMs = 340;
         aux.driftGraceMs = 450;
-        // Hopping off a ramp lip gives instant CTR lip-boost!
-        if (groundCenter.onRamp && groundCenter.rampProgress01 >= 0.6) {
+        if (onRampLip) {
           state.vel.y += 3.2;
-          grantFireReserve(state, 1, 750, 5.5);
+          grantFireReserve(state, 1, 750, 4.5);
           if (state.isPlayer) {
             ctx.emitCallout('LIP BOOST!!', 'LOMPATAN SEMPURNA', '#38BDF8', 1000, 1.05);
           }
@@ -492,31 +618,15 @@ export class VehicleController {
           ctx.emitAudio({ kind: 'hop', intensity: 0.75 });
         }
       }
-
-      // Enter CTR drift if holding Space + steering (either while grounded or right on hop landing)
-      if (
-        !state.drifting &&
-        state.grounded &&
-        input.hopHeld &&
-        Math.abs(effectiveSteer) > 0.15 &&
-        state.speedMs > 14 &&
-        state.spin360TimerMs <= 0
-      ) {
-        state.drifting = true;
-        state.driftDir = effectiveSteer > 0 ? 1 : -1;
-        state.driftGauge = 0.08;
-        state.driftStage = 0;
-        aux.driftBoostChain = 0;
-      }
     }
 
     // Update active CTR drift
     if (state.drifting) {
       const shouldExitDrift =
-        !input.hopHeld || !state.grounded || state.speedMs < 10 || isStunned;
+        !input.hopHeld || !state.grounded || currentSpeed < 8.5 || isStunned;
 
       if (shouldExitDrift) {
-        // Forgiving casual-friendly release boost if released on ground at Stage 2+
+        // Gratifying automatic mini-turbo kick on releasing Space once driftStage >= 1
         if (!input.hopHeld && state.grounded && !isStunned && state.driftStage >= 1) {
           this.triggerDriftMiniTurbo(state, aux, ctx, true);
         }
@@ -527,12 +637,12 @@ export class VehicleController {
         aux.driftBoostChain = 0;
       } else {
         // Charge drift gauge smoothly based on slip & inside steering pressure
-        const insidePush = clamp(effectiveSteer * state.driftDir, -0.85, 1.0);
+        const insidePush = clamp(aux.smoothedSteer * state.driftDir, -0.85, 1.0);
         const chargeSpeed =
-          (0.68 + Math.max(0, insidePush) * 0.28) *
+          (0.68 + Math.max(0, insidePush) * 0.3) *
           tuning.driftChargeRate *
           weatherDriftChargeMult;
-        state.driftGauge = clamp(state.driftGauge + chargeSpeed * dt, 0, 1);
+        state.driftGauge = clamp(state.driftGauge + chargeSpeed * safeDt, 0, 1);
 
         if (state.driftGauge >= 0.88) state.driftStage = 3;
         else if (state.driftGauge >= 0.65) state.driftStage = 2;
@@ -577,7 +687,7 @@ export class VehicleController {
         aux.perfectWindowDelayMs = 0;
         aux.perfectWindowTimerMs = 0;
         aux.nitroMinBurnMs = 1500;
-        grantFireReserve(state, 3, 3900, 14);
+        grantFireReserve(state, 3, 3900, 11.0);
 
         const blastRadius = state.vehicleId === 'sound-horeg' ? 15.2 : 11.2;
         ctx.onShockwaveBlast(state, blastRadius);
@@ -598,7 +708,7 @@ export class VehicleController {
         state.perfectWindowActive = false;
         aux.perfectWindowTimerMs = 0;
         aux.nitroMinBurnMs = 1350;
-        grantFireReserve(state, 2, 1650, 9.5);
+        grantFireReserve(state, 2, 1650, 7.5);
         if (state.isPlayer) {
           ctx.emitAudio({ kind: 'nitro-perfect', intensity: 0.95 });
           ctx.emitCallout('PERFECT NITRO!', 'ANTI SELIP · API SAKTI!', '#00E5FF', 1250, 1.15);
@@ -609,7 +719,7 @@ export class VehicleController {
         state.nitroMode = 'yellow';
         aux.perfectWindowDelayMs = 190;
         aux.nitroMinBurnMs = 750;
-        grantFireReserve(state, 1, 800, 5.5);
+        grantFireReserve(state, 1, 800, 4.2);
         if (state.isPlayer) {
           ctx.emitAudio({ kind: 'nitro-yellow', intensity: 0.8 });
         }
@@ -658,31 +768,31 @@ export class VehicleController {
     }
 
     // ------------------------------------------------------------------
-    // 4. STEERING, YAW & VELOCITY INTEGRATION
+    // 4. STEERING, YAW, TORQUE CURVE & 5-SPEED TRANSMISSION
     // ------------------------------------------------------------------
     const horizSpeed = Math.hypot(state.vel.x, state.vel.z);
-    const speedFactor = clamp(horizSpeed / 10, 0.25, 1.0);
+    const speedFactor = horizSpeed < 0.25 ? 0 : clamp(horizSpeed / 8.5, 0.22, 1.0);
 
     if (isStunned) {
-      // Controlled arcade spinout
-      state.yaw = wrapAngle(state.yaw + 6.5 * dt);
+      // Smoothly realign heading forward along the road tangent so stun NEVER leaves the car backwards!
+      state.yaw = approachAngle(state.yaw, smp.yaw, 5.5 * safeDt);
     } else if (state.grounded) {
       if (state.drifting) {
-        // CTR Power-Slide: locked drift direction, steer inside to tighten or counter-steer to snake/widen, ZERO spinouts!
-        const insideControl = clamp(effectiveSteer * state.driftDir, -0.86, 1.0);
+        // Weighty, controllable CTR Power-Slide: inside steer hugs apex, counter-steer widens line cleanly!
+        const insideControl = clamp(aux.smoothedSteer * state.driftDir, -0.92, 1.0);
         // Remember: positive steer (right) decreases yaw; negative steer (left) increases yaw
-        const driftBase = tuning.turnRateRadS * tuning.driftTurnBoost * 0.44;
-        const turnMagnitude = driftBase * (0.48 + 0.52 * insideControl) * speedFactor;
-        state.yaw = wrapAngle(state.yaw - state.driftDir * turnMagnitude * dt);
+        const driftBase = tuning.turnRateRadS * tuning.driftTurnBoost * 0.45 * weatherTurnMult;
+        const turnMagnitude = driftBase * (0.48 + 0.54 * insideControl) * speedFactor;
+        state.yaw = wrapAngle(state.yaw - state.driftDir * turnMagnitude * safeDt);
       } else {
-        // Crisp arcade grip steering (smoothly speed-tapered at 160-260 km/h for planted highway control)
-        const highSpeedDamp = lerp(1.0, 0.52, clamp((horizSpeed - 18) / 48, 0, 1));
-        const turnRate = tuning.turnRateRadS * highSpeedDamp * speedFactor;
-        state.yaw = wrapAngle(state.yaw - effectiveSteer * turnRate * dt);
+        // Grounded progressive street steering (speed-tapered for rock-solid straights & agile city corners)
+        const highSpeedDamp = lerp(1.0, 0.46, clamp((horizSpeed - 14) / 42, 0, 1));
+        const turnRate = tuning.turnRateRadS * highSpeedDamp * speedFactor * weatherTurnMult;
+        state.yaw = wrapAngle(state.yaw - aux.smoothedSteer * turnRate * safeDt);
       }
     } else {
       // Gentle air steering so player can line up landings
-      state.yaw = wrapAngle(state.yaw - effectiveSteer * 0.65 * dt);
+      state.yaw = wrapAngle(state.yaw - aux.smoothedSteer * 0.65 * safeDt);
     }
 
     const fwdX = Math.sin(state.yaw);
@@ -693,6 +803,7 @@ export class VehicleController {
     // Project horizontal velocity into car-local forward & lateral components
     let vFwd = state.vel.x * fwdX + state.vel.z * fwdZ;
     let vLat = state.vel.x * rightX + state.vel.z * rightZ;
+    const prevVFwd = vFwd;
 
     // Compute dynamic top speed ceiling
     const tokenBonus = 1 + Math.min(10, state.tokens) * 0.004; // +4% at 10 ⭐ GACOR
@@ -725,13 +836,17 @@ export class VehicleController {
       state.nitroMode !== 'perfect' &&
       state.nitroMode !== 'shockwave'
     ) {
-      maxSpeed *= 1 - Math.abs(effectiveSteer) * 0.05;
+      maxSpeed *= 1 - Math.abs(aux.smoothedSteer) * 0.045;
     }
 
-    // Acceleration / Braking
+    const throttle = clamp(input.throttle, 0, 1);
+    const brake = clamp(input.brake, 0, 1);
+
+    // Acceleration / Braking with Progressive Automotive Torque Curve + Aero Drag
     if (isStunned) {
-      vFwd *= Math.pow(0.28, dt);
-      vLat *= Math.pow(0.15, dt);
+      // Brief slowdown (~0.55 speed retention) while straightening forward along road
+      vFwd = vFwd >= 0 ? vFwd * Math.pow(0.55, safeDt) : vFwd * Math.pow(0.15, safeDt);
+      vLat *= Math.pow(0.25, safeDt);
     } else if (state.grounded) {
       const accelBoostMult =
         state.nitroMode === 'shockwave'
@@ -746,12 +861,9 @@ export class VehicleController {
                   ? 1.18
                   : 1.0;
 
-      const throttle = clamp(input.throttle, 0, 1);
-      const brake = clamp(input.brake, 0, 1);
-
       // Slipstream draft check when close behind a rival
       let inSlipstream = false;
-      if (vFwd > 28) {
+      if (vFwd > 22) {
         for (let i = 0; i < ctx.allRacers.length; i++) {
           const other = ctx.allRacers[i]!;
           if (other.id === state.id) continue;
@@ -765,30 +877,49 @@ export class VehicleController {
       if (inSlipstream) {
         aux.slipstreamTimerMs += dtMs;
         maxSpeed = Math.min(MAX_SPEED_CAP_MS, maxSpeed * 1.05);
-        addNitro(state, 5.5 * dt, true);
+        addNitro(state, 5.5 * safeDt, true);
       } else {
         aux.slipstreamTimerMs = 0;
       }
 
       if (throttle > 0.01) {
-        const effectiveAccel = tuning.accelMs2 * accelBoostMult * throttle;
+        const speedRatio = clamp(vFwd / Math.max(1, maxSpeed), 0, 1.3);
+        const torqueCurve =
+          speedRatio < 0.22
+            ? lerp(1.32, 1.08, speedRatio / 0.22)
+            : lerp(1.08, 0.36, clamp((speedRatio - 0.22) / 0.78, 0, 1));
+        const shiftTorqueMult = aux.shiftNodTimerMs > 0 ? 0.65 : 1.0;
+        // Grounded traction/drivetrain scaling: 0-60 km/h ~1.4-1.8s, 0-100 km/h ~2.8-3.5s, smooth build to 135-145 km/h
+        const drivetrainScale = 0.47;
+        const driveAccel =
+          tuning.accelMs2 * drivetrainScale * torqueCurve * accelBoostMult * shiftTorqueMult * throttle;
+        const aeroDrag = vFwd > 0 ? 0.0006 * vFwd * vFwd : 0;
+        const slopeDrag =
+          !groundCenter.onRamp && vFwd > 0
+            ? Math.sin(clamp(fourCornerPitch, -0.22, 0.22)) * 2.2
+            : 0;
+        const effectiveAccel = Math.max(1.2 * throttle, driveAccel - aeroDrag - slopeDrag);
+
         if (vFwd < maxSpeed) {
-          vFwd = Math.min(maxSpeed, vFwd + effectiveAccel * dt);
+          vFwd = Math.min(maxSpeed, vFwd + effectiveAccel * safeDt);
         } else {
           // Gentle coast down if exceeding new ceiling (keeps Blue Fire momentum feeling lush!)
-          vFwd = lerp(vFwd, maxSpeed, 1 - Math.exp(-2.8 * dt));
+          vFwd = lerp(vFwd, maxSpeed, 1 - Math.exp(-2.8 * safeDt));
         }
       } else if (vFwd > 0) {
-        // Gentle coast drag
-        vFwd = Math.max(0, vFwd - 9.5 * dt);
+        // Natural coasting rolling + aerodynamic drag
+        const coastDrag = 3.8 + 0.0028 * vFwd * vFwd;
+        vFwd = Math.max(0, vFwd - coastDrag * safeDt);
+      } else if (vFwd < 0) {
+        vFwd = Math.min(0, vFwd + 6.5 * safeDt);
       }
 
       if (brake > 0.01) {
         if (vFwd > 1.5) {
-          vFwd = Math.max(0, vFwd - tuning.brakeMs2 * brake * dt);
+          vFwd = Math.max(0, vFwd - tuning.brakeMs2 * weatherBrakeMult * brake * safeDt);
         } else {
           // Reverse
-          vFwd = Math.max(-14, vFwd - 14 * brake * dt);
+          vFwd = Math.max(-14, vFwd - 14 * brake * safeDt);
         }
       }
 
@@ -799,34 +930,85 @@ export class VehicleController {
         state.nitroMode !== 'perfect' &&
         state.nitroMode !== 'shockwave'
       ) {
-        vFwd *= Math.pow(0.84, dt);
+        vFwd *= Math.pow(0.84, safeDt);
       }
 
-      // Lateral grip cancellation (high grip normally, lush CTR slide while drifting)
+      // Lateral grip cancellation (crisp street bite normally, silky rear slip while drifting!)
       const grip = state.drifting
-        ? clamp(tuning.driftLateralGrip * weatherDriftGripMult, 0.22, 0.6)
-        : clamp(tuning.lateralGrip * weatherGripMult, 0.72, 0.98);
+        ? clamp(tuning.driftLateralGrip * weatherDriftGripMult, 0.18, 0.6)
+        : clamp(tuning.lateralGrip * weatherGripMult, 0.68, 0.98);
       // Frame-rate normalized exponential damping
-      const latRetain = Math.pow(1 - grip, dt * 12);
+      const latRetain = Math.pow(1 - grip, safeDt * 12);
       vLat *= latRetain;
-      // Cap extreme drift slip velocity so car NEVER spins out
-      const maxLat = state.drifting ? Math.max(8, Math.abs(vFwd) * 0.34) : Math.abs(vFwd) * 0.22;
+      // Progressive rear slip cap (wider silky drift arc in rain, never spins out!)
+      const driftMaxLatRatio = isRain ? 0.42 : 0.36;
+      const maxLat = state.drifting
+        ? Math.max(8, Math.abs(vFwd) * driftMaxLatRatio)
+        : Math.abs(vFwd) * 0.22;
       vLat = clamp(vLat, -maxLat, maxLat);
 
-      // Subtle track-following assist while drifting so sweeping banked curves feel like CTR magic!
+      // Subtle rear-end drift slip feel so sweeping curves feel weighty & rewarding
       if (state.drifting) {
-        const driftVisualPush = -state.driftDir * clamp(vFwd * 0.06, 0, 3.8);
-        vLat = lerp(vLat, vLat + driftVisualPush * 0.15, 0.25);
+        const driftSlipScale = isRain ? 0.085 : 0.065;
+        const driftVisualPush = -state.driftDir * clamp(vFwd * driftSlipScale, 0, 4.4);
+        vLat = lerp(vLat, vLat + driftVisualPush * 0.16, 0.26);
       }
     } else {
       // Airborne: preserve horizontal momentum with minimal air drag
-      vFwd *= Math.pow(0.985, dt);
-      vLat *= Math.pow(0.92, dt);
+      vFwd *= Math.pow(0.985, safeDt);
+      vLat *= Math.pow(0.92, safeDt);
       // Allow slight nitro thrust in mid-air for epic mega-jumps!
       if (state.nitroMode !== 'none' && vFwd < maxSpeed) {
-        vFwd = Math.min(maxSpeed, vFwd + 8 * dt);
+        vFwd = Math.min(maxSpeed, vFwd + 8 * safeDt);
       }
     }
+
+    // Smooth longitudinal acceleration for realistic squat/dive weight transfer
+    const rawLongAccel = clamp((vFwd - prevVFwd) / safeDt, -42, 42);
+    aux.longAccel = lerp(aux.longAccel, rawLongAccel, 1 - Math.exp(-14 * safeDt));
+
+    // 5-Speed Automatic Virtual Transmission & Smooth RPM
+    const bandScale = tuning.baseMaxSpeedMs / 40.0;
+    const gearSpeed = Math.max(0, vFwd);
+    const currGearIdx = aux.gear - 1;
+    const upThreshold = GEAR_UP_BASE[currGearIdx]! * bandScale;
+    const downThreshold = GEAR_DOWN_BASE[currGearIdx]! * bandScale;
+
+    if (aux.gear < 5 && gearSpeed >= upThreshold && aux.shiftCooldownMs <= 0 && throttle > 0.12 && state.grounded) {
+      aux.gear = (aux.gear + 1) as 1 | 2 | 3 | 4 | 5;
+      aux.shiftCooldownMs = 260;
+      aux.shiftNodTimerMs = 60; // brief 0.06s subtle pitch nod on upshift
+      if (state.isPlayer) {
+        ctx.emitAudio({
+          kind: 'gear-shift',
+          intensity: 0.65,
+          pitch: 0.9 + aux.gear * 0.06,
+        });
+      }
+    } else if (aux.gear > 1 && gearSpeed < downThreshold && aux.shiftCooldownMs <= 0) {
+      aux.gear = (aux.gear - 1) as 1 | 2 | 3 | 4 | 5;
+      aux.shiftCooldownMs = 160;
+    }
+
+    // Compute smooth RPM within active gear band
+    const gIdx = aux.gear - 1;
+    const gMin = GEAR_MIN_BASE[gIdx]! * bandScale;
+    const gMax = GEAR_MAX_BASE[gIdx]! * bandScale;
+    let targetRpm: number;
+    if (vFwd < -0.5) {
+      aux.gear = 1;
+      targetRpm = clamp(0.2 + (Math.abs(vFwd) / 14) * 0.56, 0.16, 0.8);
+    } else if (aux.gear === 1) {
+      const u = clamp(gearSpeed / Math.max(1, gMax), 0, 1.05);
+      targetRpm = 0.16 + u * 0.78;
+    } else {
+      const u = clamp((gearSpeed - gMin) / Math.max(1, gMax - gMin), 0, 1.12);
+      targetRpm = 0.42 + u * 0.52;
+    }
+    if (throttle > 0.1) targetRpm += 0.04 * throttle;
+    if (state.drifting) targetRpm += 0.05;
+    if (!state.grounded && throttle > 0.2) targetRpm = Math.max(targetRpm, 0.82);
+    aux.rpm01 = clamp(lerp(aux.rpm01, clamp(targetRpm, 0.14, 1.0), 1 - Math.exp(-16 * safeDt)), 0.12, 1.0);
 
     // Reconstruct world horizontal velocity (strictly bounded within arcade burst cap)
     let wx = fwdX * vFwd + rightX * vLat;
@@ -859,7 +1041,7 @@ export class VehicleController {
       aux.rampLaunchCooldownMs <= 0 &&
       (nextGround.onRamp?.id !== aux.lastRamp.id || nextGround.rampLip) &&
       aux.lastRampProgress01 >= 0.62 &&
-      vFwd > 18;
+      vFwd > 15;
 
     if (leftRampLip && aux.lastRamp) {
       const ramp = aux.lastRamp;
@@ -1011,7 +1193,7 @@ export class VehicleController {
         if (ds <= pad.length * 0.5 + 1.2 && dx <= pad.width * 0.5 + 0.9) {
           aux.boostPadCooldowns.set(pad.id, 900);
           if (pad.tier === 'blue') {
-            grantFireReserve(state, 3, 3500, 14);
+            grantFireReserve(state, 3, 3500, 10.5);
             addNitro(state, 20);
             ctx.emitCombatEvent({
               kind: 'boost-pad',
@@ -1025,7 +1207,7 @@ export class VehicleController {
               ctx.addShake(0.32);
             }
           } else {
-            grantFireReserve(state, 2, 2400, 9.5);
+            grantFireReserve(state, 2, 2400, 7.5);
             addNitro(state, 12);
             ctx.emitCombatEvent({
               kind: 'boost-pad',
@@ -1044,21 +1226,49 @@ export class VehicleController {
     }
 
     // ------------------------------------------------------------------
-    // 8. VISUAL PITCH / ROLL SMOOTHING
+    // 8. REALISTIC WEIGHT TRANSFER (SQUAT, DIVE, LATERAL ROLL & SPRING DAMPING)
     // ------------------------------------------------------------------
+    const squatDivePitch =
+      aux.longAccel >= 0
+        ? clamp(aux.longAccel * 0.0042, 0, 0.085) // nose lifts slightly on hard accel / nitro
+        : clamp(aux.longAccel * 0.0038, -0.095, 0); // nose dips cleanly under braking
+    const shiftNodPitch = aux.shiftNodTimerMs > 0 ? -0.024 : 0;
+    const stunPitchWobble = isStunned ? Math.cos(ctx.raceTimeMs * 0.022) * 0.065 : 0;
+
     const targetPitch = state.grounded
-      ? fourCornerPitch + clamp((vFwd - state.speedMs) * 0.012, -0.06, 0.06)
+      ? fourCornerPitch + squatDivePitch + shiftNodPitch + stunPitchWobble
       : clamp(Math.atan2(state.vel.y, Math.max(12, Math.abs(vFwd))) * 0.65, -0.45, 0.55);
 
-    const driftLean = state.drifting ? state.driftDir * 0.14 : effectiveSteer * 0.075;
+    const latSpeedFactor = clamp(horizSpeed / 22, 0, 1.25);
+    const chassisLeanScale = clamp(tuning.chassisSize.y / 1.85, 0.82, 1.32);
+    const bodyLean = state.drifting
+      ? state.driftDir * (0.115 + Math.max(0, aux.smoothedSteer * state.driftDir) * 0.055)
+      : aux.smoothedSteer * latSpeedFactor * 0.095;
+    const stunRollWobble = isStunned ? Math.sin(ctx.raceTimeMs * 0.028) * 0.22 : 0;
+
     const targetRoll = state.grounded
-      ? fourCornerBank + driftLean
+      ? fourCornerBank + bodyLean * chassisLeanScale + stunRollWobble
       : nextGround.bankAngle * 0.3;
 
-    aux.bodyPitch = lerp(aux.bodyPitch, targetPitch, 1 - Math.exp(-12 * dt));
-    aux.bodyRoll = lerp(aux.bodyRoll, targetRoll, 1 - Math.exp(-10 * dt));
+    // Damped spring-mass chassis suspension response (street-weighted weight transfer!)
+    const pitchSpringAcc = (targetPitch - aux.bodyPitch) * 120 - aux.bodyPitchVel * 17;
+    aux.bodyPitchVel += pitchSpringAcc * safeDt;
+    aux.bodyPitch = clamp(aux.bodyPitch + aux.bodyPitchVel * safeDt, -0.6, 0.65);
+
+    const rollSpringAcc = (targetRoll - aux.bodyRoll) * 115 - aux.bodyRollVel * 16;
+    aux.bodyRollVel += rollSpringAcc * safeDt;
+    aux.bodyRoll = clamp(aux.bodyRoll + aux.bodyRollVel * safeDt, -0.65, 0.65);
+
     state.pitch = aux.bodyPitch;
     state.roll = aux.bodyRoll;
+
+    // Populate live driving telemetry for audio, HUD, wheels & brake lights on EVERY step!
+    state.throttle = throttle;
+    state.brake = brake;
+    state.steerVisual = aux.smoothedSteer;
+    state.gear = aux.gear;
+    state.rpm01 = aux.rpm01;
+    state.latSlipMs = Math.abs(vLat);
 
     // ------------------------------------------------------------------
     // 9. SPLINE PROGRESS, LAPS, SECTORS, BUSWAY & TELEMETRY
@@ -1149,16 +1359,16 @@ export class VehicleController {
     const stage = state.driftStage;
     if (stage <= 0) return;
 
-    const releaseFactor = isReleaseBonus ? 0.72 : 1.0;
+    const releaseFactor = isReleaseBonus ? 0.85 : 1.0;
     if (stage === 1) {
-      grantFireReserve(state, 1, 900 * releaseFactor, 4.8 * releaseFactor);
+      grantFireReserve(state, 1, 950 * releaseFactor, 3.6 * releaseFactor);
       addNitro(state, 6 * releaseFactor);
       if (state.isPlayer) {
         ctx.emitAudio({ kind: 'drift-stage-1', intensity: 0.78 });
         ctx.emitCallout('GESEK ASPAL!', '+API KUNING', '#FACC15', 900, 0.98);
       }
     } else if (stage === 2) {
-      grantFireReserve(state, 1, 1450 * releaseFactor, 7.6 * releaseFactor);
+      grantFireReserve(state, 1, 1500 * releaseFactor, 5.8 * releaseFactor);
       addNitro(state, 10 * releaseFactor);
       if (state.isPlayer) {
         ctx.emitAudio({ kind: 'drift-stage-2', intensity: 0.9 });
@@ -1167,7 +1377,7 @@ export class VehicleController {
       }
     } else {
       // Stage 3 — MENYALA ABANGKUH!!
-      grantFireReserve(state, 2, 2100 * releaseFactor, 11.2 * releaseFactor);
+      grantFireReserve(state, 2, 2150 * releaseFactor, 8.8 * releaseFactor);
       addNitro(state, 16 * releaseFactor);
       state.driftTier3Count += 1;
       if (state.isPlayer) {
@@ -1286,7 +1496,7 @@ export class VehicleController {
       const combo = state.stuntCombo;
       const landingTier: FireTier = combo >= 2 ? 3 : 2;
       const reserveAdd = 1350 + combo * 720;
-      const kick = Math.min(14, 6.5 + combo * 2.5);
+      const kick = Math.min(11, 5.2 + combo * 2.0);
       grantFireReserve(state, landingTier, reserveAdd, kick);
 
       ctx.emitCombatEvent({
@@ -1310,7 +1520,7 @@ export class VehicleController {
       }
     } else if (state.airborneTimeMs >= 720) {
       // Clean big-air landing bonus even without flips!
-      grantFireReserve(state, 1, 950, 5.0);
+      grantFireReserve(state, 1, 950, 4.2);
       addNitro(state, 8);
       if (state.isPlayer) {
         ctx.emitAudio({ kind: 'stunt-land', intensity: 0.7 });

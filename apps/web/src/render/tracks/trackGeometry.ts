@@ -4,7 +4,7 @@ import {
   addPaperCutEdge,
   createPaperMaterial,
   createSignTexture,
-  getPaperGrainTexture,
+  getAsphaltMicroBumpTexture,
 } from '../materials/paperMaterials';
 
 export interface TrackRoadMeshResult {
@@ -50,8 +50,9 @@ export function placeOnSpline(
 }
 
 /**
- * Authentic xikhar/papercraft interlocking slotted-cross paper tree:
- * folded faceted cardstock trunk + layered multi-lobe slotted canopy cards with crisp cut edges.
+ * Lush, grounded 3D tropical tree (Jakarta Angsana / Surabaya flowering Tabebuya):
+ * smooth tapered woody trunk with root flare & branches + 6 sculpted organic overlapping canopy clusters
+ * transitioning from deep shaded lower foliage to sunlit mid-crown and vibrant accent upper blossoms.
  */
 export function buildSlottedCrossTree(
   foliageColor: string,
@@ -61,81 +62,83 @@ export function buildSlottedCrossTree(
 ): THREE.Group {
   const group = new THREE.Group();
 
-  // Folded cardstock tapered trunk
-  const trunkGeom = new THREE.CylinderGeometry(0.2, 0.36, 2.8, 5);
-  const trunkMat = createPaperMaterial(trunkColor);
-  const trunk = new THREE.Mesh(trunkGeom, trunkMat);
-  trunk.position.y = 1.4;
+  const trunkMat = createPaperMaterial(trunkColor, {
+    roughness: 0.88,
+    metalness: 0.02,
+    envMapIntensity: 0.35,
+  });
+
+  // Smooth tapered woody trunk + subtle organic root flare
+  const flare = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.52, 0.6, 8), trunkMat);
+  flare.position.y = 0.3;
+  flare.castShadow = true;
+  flare.receiveShadow = true;
+  group.add(flare);
+
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 3.0, 8), trunkMat);
+  trunk.position.y = 1.65;
   trunk.castShadow = true;
   trunk.receiveShadow = true;
-  addPaperCutEdge(trunk, '#2A1B14', 0.36);
   group.add(trunk);
 
-  // Scalloped organic papercraft canopy silhouette card shape
-  const outerShape = new THREE.Shape();
-  outerShape.moveTo(0, 0);
-  outerShape.lineTo(1.55, 0.25);
-  outerShape.lineTo(2.05, 1.15);
-  outerShape.lineTo(1.62, 2.05);
-  outerShape.lineTo(1.85, 2.75);
-  outerShape.lineTo(1.05, 3.65);
-  outerShape.lineTo(0, 4.15);
-  outerShape.lineTo(-1.05, 3.65);
-  outerShape.lineTo(-1.85, 2.75);
-  outerShape.lineTo(-1.62, 2.05);
-  outerShape.lineTo(-2.05, 1.15);
-  outerShape.lineTo(-1.55, 0.25);
-  outerShape.closePath();
-
-  const cardExtrude: THREE.ExtrudeGeometryOptions = {
-    depth: 0.14,
-    bevelEnabled: false,
-    curveSegments: 1,
-  };
-
-  const mainCardGeom = new THREE.ExtrudeGeometry(outerShape, cardExtrude);
-  mainCardGeom.translate(0, 0, -0.07);
-  const mainMat = createPaperMaterial(foliageColor);
-
-  // Inner smaller blossom/highlight upper crown card
-  const accentShape = new THREE.Shape();
-  accentShape.moveTo(0, 0.9);
-  accentShape.lineTo(1.25, 1.35);
-  accentShape.lineTo(1.5, 2.25);
-  accentShape.lineTo(0.88, 3.25);
-  accentShape.lineTo(0, 3.75);
-  accentShape.lineTo(-0.88, 3.25);
-  accentShape.lineTo(-1.5, 2.25);
-  accentShape.lineTo(-1.25, 1.35);
-  accentShape.closePath();
-
-  const accentCardGeom = new THREE.ExtrudeGeometry(accentShape, {
-    depth: 0.12,
-    bevelEnabled: false,
-    curveSegments: 1,
-  });
-  accentCardGeom.translate(0, 0, -0.06);
-  const accentMat = createPaperMaterial(accentColor);
-
-  // Interlocking slotted-cross vertical cards (3 main planes at 0/60/120 deg + 2 accent planes at 30/150 deg)
-  for (let i = 0; i < 3; i++) {
-    const card = new THREE.Mesh(mainCardGeom, mainMat);
-    card.position.y = 2.05;
-    card.rotation.y = (i * Math.PI) / 3;
-    card.castShadow = true;
-    card.receiveShadow = true;
-    addPaperCutEdge(card, '#1D241C', 0.32);
-    group.add(card);
+  // 3 short angled structural limbs cradling the canopy
+  const limbGeom = new THREE.CylinderGeometry(0.08, 0.14, 1.35, 6);
+  const limbSpecs: Array<[number, number, number, number, number]> = [
+    [0.36, 2.95, 0.18, -0.45, 0.32],
+    [-0.34, 3.0, 0.24, 0.42, 0.36],
+    [0.05, 3.05, -0.36, 0.08, -0.46],
+  ];
+  for (const [lx, ly, lz, rz, rx] of limbSpecs) {
+    const limb = new THREE.Mesh(limbGeom, trunkMat);
+    limb.position.set(lx, ly, lz);
+    limb.rotation.set(rx, 0, rz);
+    limb.castShadow = true;
+    group.add(limb);
   }
 
-  for (let i = 0; i < 2; i++) {
-    const card = new THREE.Mesh(accentCardGeom, accentMat);
-    card.position.y = 2.45;
-    card.rotation.y = Math.PI / 6 + i * (Math.PI / 2);
-    card.castShadow = true;
-    card.receiveShadow = true;
-    addPaperCutEdge(card, '#261D2A', 0.25);
-    group.add(card);
+  // Sculpted 3-tier organic foliage materials (deep shaded lower, rich mid, sunlit/blossom crown)
+  const deepCol = new THREE.Color(foliageColor).multiplyScalar(0.76);
+  const deepMat = createPaperMaterial(`#${deepCol.getHexString()}`, {
+    roughness: 0.86,
+    metalness: 0.0,
+    envMapIntensity: 0.34,
+  });
+  const midMat = createPaperMaterial(foliageColor, {
+    roughness: 0.82,
+    metalness: 0.0,
+    envMapIntensity: 0.38,
+  });
+  const accentMat = createPaperMaterial(accentColor, {
+    roughness: 0.78,
+    metalness: 0.0,
+    envMapIntensity: 0.44,
+  });
+
+  // 6 sculpted organic overlapping canopy clusters (smooth shaded IcosahedronGeometry detail 1)
+  const clusterSpecs: Array<{
+    r: number;
+    pos: [number, number, number];
+    sc: [number, number, number];
+    rot: [number, number, number];
+    mat: THREE.MeshStandardMaterial;
+  }> = [
+    { r: 1.55, pos: [-0.88, 3.55, 0.55], sc: [1.14, 0.78, 1.05], rot: [0.2, 0.5, 0.1], mat: deepMat },
+    { r: 1.5, pos: [0.92, 3.6, -0.42], sc: [1.08, 0.8, 1.15], rot: [-0.15, 1.4, 0.2], mat: deepMat },
+    { r: 1.72, pos: [0.12, 4.35, 0.15], sc: [1.18, 0.84, 1.14], rot: [0.1, 0.9, -0.1], mat: midMat },
+    { r: 1.42, pos: [-0.72, 4.45, -0.68], sc: [1.08, 0.82, 1.04], rot: [0.3, 2.1, 0.15], mat: midMat },
+    { r: 1.32, pos: [0.68, 4.78, 0.62], sc: [1.1, 0.78, 1.06], rot: [-0.2, 0.3, 0.25], mat: accentMat },
+    { r: 1.28, pos: [-0.18, 5.25, -0.1], sc: [1.16, 0.74, 1.1], rot: [0.18, 1.8, -0.14], mat: accentMat },
+  ];
+
+  for (const c of clusterSpecs) {
+    const geo = new THREE.IcosahedronGeometry(c.r, 1);
+    const puff = new THREE.Mesh(geo, c.mat);
+    puff.position.set(c.pos[0], c.pos[1], c.pos[2]);
+    puff.scale.set(c.sc[0], c.sc[1], c.sc[2]);
+    puff.rotation.set(c.rot[0], c.rot[1], c.rot[2]);
+    puff.castShadow = true;
+    puff.receiveShadow = true;
+    group.add(puff);
   }
 
   group.scale.setScalar(scale);
@@ -153,138 +156,194 @@ function createCanvas(w: number, h: number): HTMLCanvasElement {
   return c;
 }
 
+function makeRoadRand(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function createRoadSurfaceTexture(
   baseAsphalt: string,
   surface: SurfaceType,
   accentNeon: string,
 ): THREE.CanvasTexture {
-  const w = 512;
-  const h = 512;
+  const w = 1024;
+  const h = 1024;
   const canvas = createCanvas(w, h);
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
+    const rand = makeRoadRand(surface.length * 1337 + 90210);
+
     // Base surface tone
-    if (surface === 'cobble') {
-      ctx.fillStyle = '#73655A';
-    } else if (surface === 'bridge') {
-      ctx.fillStyle = '#404754';
-    } else if (surface === 'tunnel') {
-      ctx.fillStyle = '#2A2F3B';
-    } else {
-      ctx.fillStyle = baseAsphalt;
-    }
+    let baseHex = baseAsphalt;
+    if (surface === 'cobble') baseHex = '#6C645C';
+    else if (surface === 'bridge') baseHex = '#3D434D';
+    else if (surface === 'tunnel') baseHex = '#272C36';
+
+    ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, w, h);
 
-    // Stylized matte paper speckle grain on tarmac
-    for (let i = 0; i < 1800; i++) {
-      const gx = (i * 97) % w;
-      const gy = (i * 193 + (i % 7) * 13) % h;
-      const bright = i % 2 === 0;
-      ctx.fillStyle = bright ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.06)';
-      ctx.fillRect(gx, gy, 3, 3);
+    // Layer 1: Subtle asphalt cross-profile shading (crown slightly lighter, gutters darker)
+    const crownGrad = ctx.createLinearGradient(0, 0, w, 0);
+    crownGrad.addColorStop(0, 'rgba(10, 12, 16, 0.22)');
+    crownGrad.addColorStop(0.12, 'rgba(255, 255, 255, 0.02)');
+    crownGrad.addColorStop(0.5, 'rgba(255, 252, 245, 0.05)');
+    crownGrad.addColorStop(0.88, 'rgba(255, 255, 255, 0.02)');
+    crownGrad.addColorStop(1, 'rgba(10, 12, 16, 0.22)');
+    ctx.fillStyle = crownGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Layer 2: Multi-scale fine mineral aggregate grain (zero blocky pixel squares!)
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const px = imgData.data;
+    for (let i = 0; i < w * h; i++) {
+      const fine = (rand() - 0.5) * 16 + (rand() - 0.5) * 10;
+      const speck = rand() > 0.965 ? 16 : rand() < 0.025 ? -14 : 0;
+      const delta = fine + speck;
+      const idx = i * 4;
+      px[idx] = Math.max(0, Math.min(255, px[idx]! + delta));
+      px[idx + 1] = Math.max(0, Math.min(255, px[idx + 1]! + delta));
+      px[idx + 2] = Math.max(0, Math.min(255, px[idx + 2]! + delta));
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    // Subtle longitudinal weathered tar / aggregate micro-streaks
+    for (let i = 0; i < 65; i++) {
+      const sx = rand() * w;
+      const sw = 1.5 + rand() * 5;
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 252, 242, 0.018)' : 'rgba(8, 10, 14, 0.032)';
+      ctx.fillRect(sx, 0, sw, h);
     }
 
     if (surface === 'cobble') {
-      // Interlocking heritage Indonesian paving blocks (M Bloc & Kranggan!)
-      const rows = 16;
-      const cols = 12;
+      // Realistic beveled Indonesian heritage stone cobbles (Blok M & Kranggan!)
+      const rows = 28;
+      const cols = 18;
       const bh = h / rows;
       const bw = w / cols;
-      const palette = ['#8C7A68', '#7D6E60', '#96826E', '#6E6157'];
+      const cobblePalette = ['#817568', '#756A5F', '#8B7D6F', '#6B6158', '#7A7066'];
+      ctx.fillStyle = '#3B3530';
+      ctx.fillRect(0, 0, w, h);
       for (let r = 0; r < rows; r++) {
         const offset = (r % 2) * (bw * 0.5);
         for (let c = -1; c <= cols; c++) {
           const x = c * bw + offset;
           const y = r * bh;
-          ctx.fillStyle = palette[(r * 5 + c + 12) % palette.length]!;
-          ctx.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+          ctx.fillStyle = cobblePalette[Math.floor(rand() * cobblePalette.length)]!;
+          ctx.fillRect(x + 2.5, y + 2.5, bw - 5, bh - 5);
+          // Soft top sunlit stone bevel & bottom shadow bevel
+          ctx.fillStyle = 'rgba(255, 248, 236, 0.14)';
+          ctx.fillRect(x + 2.5, y + 2.5, bw - 5, 3);
+          ctx.fillStyle = 'rgba(20, 16, 12, 0.22)';
+          ctx.fillRect(x + 2.5, y + bh - 5.5, bw - 5, 3);
         }
-      }
-      ctx.strokeStyle = 'rgba(28, 22, 18, 0.45)';
-      ctx.lineWidth = 2;
-      for (let r = 0; r <= rows; r++) {
-        ctx.beginPath();
-        ctx.moveTo(0, r * bh);
-        ctx.lineTo(w, r * bh);
-        ctx.stroke();
       }
     }
 
     if (surface === 'busway') {
-      // Iconic Jakarta TransJakarta Busway terracotta-red dedicated BRT corridor on LEFT lane!
-      const stripX = Math.round(w * 0.06);
+      // Authentic Jakarta TransJakarta Busway terracotta-red dedicated BRT corridor on LEFT lane!
+      const stripX = Math.round(w * 0.055);
       const stripW = Math.round(w * 0.34);
-      ctx.fillStyle = '#B8432E';
+      ctx.fillStyle = 'rgba(168, 62, 44, 0.88)';
       ctx.fillRect(stripX, 0, stripW, h);
 
-      // Subtle darker tire tracks inside Busway strip
-      ctx.fillStyle = 'rgba(40, 12, 8, 0.16)';
-      ctx.fillRect(stripX + stripW * 0.18, 0, stripW * 0.16, h);
-      ctx.fillRect(stripX + stripW * 0.66, 0, stripW * 0.16, h);
+      // Subtle weathered rubber wheel tracks inside Busway strip
+      const brtTrack = (cx: number) => {
+        const g = ctx.createLinearGradient(cx - 48, 0, cx + 48, 0);
+        g.addColorStop(0, 'rgba(30, 12, 10, 0)');
+        g.addColorStop(0.5, 'rgba(30, 12, 10, 0.22)');
+        g.addColorStop(1, 'rgba(30, 12, 10, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(cx - 48, 0, 96, h);
+      };
+      brtTrack(stripX + stripW * 0.26);
+      brtTrack(stripX + stripW * 0.74);
 
-      // Bold solid white-yellow Busway separator line
-      ctx.fillStyle = '#FFD54F';
-      ctx.fillRect(stripX + stripW, 0, 10, h);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(stripX + stripW + 14, 0, 6, h);
+      // Bold solid yellow-white Busway separator double line
+      ctx.fillStyle = 'rgba(244, 202, 68, 0.92)';
+      ctx.fillRect(stripX + stripW, 0, 16, h);
+      ctx.fillStyle = 'rgba(248, 246, 238, 0.92)';
+      ctx.fillRect(stripX + stripW + 22, 0, 10, h);
 
-      // Painted directional chevron + BUSWAY lettering along BRT strip
-      ctx.fillStyle = 'rgba(255, 245, 224, 0.84)';
+      // Painted directional chevron + BUSWAY stenciled lettering
+      ctx.fillStyle = 'rgba(252, 246, 234, 0.82)';
       ctx.beginPath();
-      ctx.moveTo(stripX + stripW * 0.5, 56);
-      ctx.lineTo(stripX + stripW * 0.78, 124);
-      ctx.lineTo(stripX + stripW * 0.62, 124);
-      ctx.lineTo(stripX + stripW * 0.5, 94);
-      ctx.lineTo(stripX + stripW * 0.38, 124);
-      ctx.lineTo(stripX + stripW * 0.22, 124);
+      ctx.moveTo(stripX + stripW * 0.5, 110);
+      ctx.lineTo(stripX + stripW * 0.78, 246);
+      ctx.lineTo(stripX + stripW * 0.62, 246);
+      ctx.lineTo(stripX + stripW * 0.5, 186);
+      ctx.lineTo(stripX + stripW * 0.38, 246);
+      ctx.lineTo(stripX + stripW * 0.22, 246);
       ctx.closePath();
       ctx.fill();
 
       ctx.save();
-      ctx.translate(stripX + stripW * 0.5, 320);
-      ctx.font = '900 32px "Arial Black", sans-serif';
+      ctx.translate(stripX + stripW * 0.5, 640);
+      ctx.font = '900 62px "Arial Black", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(255, 248, 232, 0.85)';
+      ctx.fillStyle = 'rgba(252, 248, 236, 0.82)';
       ctx.fillText('BUSWAY', 0, 0);
       ctx.restore();
     }
 
     if (surface === 'bridge') {
-      // Crisp expansion joint transverse lines
-      ctx.fillStyle = 'rgba(20, 24, 34, 0.45)';
-      ctx.fillRect(0, 0, w, 6);
-      ctx.fillRect(0, h * 0.5, w, 6);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
-      ctx.fillRect(0, 6, w, 3);
-      ctx.fillRect(0, h * 0.5 + 6, w, 3);
+      // Crisp steel expansion joint transverse strips with subtle metallic lip
+      for (const jy of [0, h * 0.5]) {
+        ctx.fillStyle = 'rgba(18, 22, 30, 0.6)';
+        ctx.fillRect(0, jy, w, 10);
+        ctx.fillStyle = 'rgba(215, 225, 240, 0.22)';
+        ctx.fillRect(0, jy + 10, w, 4);
+      }
     }
 
-    // Subtle dark rubber wheel tracks along main lanes
-    ctx.fillStyle = 'rgba(12, 14, 20, 0.14)';
-    ctx.fillRect(w * 0.22, 0, w * 0.12, h);
-    ctx.fillRect(w * 0.66, 0, w * 0.12, h);
+    // Realistic smooth worn rubber wheel tracks along traffic lanes
+    const drawWheelTrack = (cx: number, halfSpan: number) => {
+      const tg = ctx.createLinearGradient(cx - halfSpan, 0, cx + halfSpan, 0);
+      tg.addColorStop(0, 'rgba(12, 14, 18, 0)');
+      tg.addColorStop(0.5, 'rgba(12, 14, 18, 0.16)');
+      tg.addColorStop(1, 'rgba(12, 14, 18, 0)');
+      ctx.fillStyle = tg;
+      ctx.fillRect(cx - halfSpan, 0, halfSpan * 2, h);
+    };
+    if (surface !== 'cobble') {
+      drawWheelTrack(w * 0.21, 56);
+      drawWheelTrack(w * 0.35, 52);
+      drawWheelTrack(w * 0.65, 52);
+      drawWheelTrack(w * 0.79, 56);
+    }
 
-    // Solid outer shoulder edge lines
-    ctx.fillStyle = surface === 'tunnel' ? accentNeon : 'rgba(248, 245, 235, 0.9)';
-    ctx.fillRect(14, 0, 9, h);
-    ctx.fillRect(w - 23, 0, 9, h);
+    // Solid outer shoulder edge lines (crisp weathered thermoplast paint)
+    ctx.fillStyle = surface === 'tunnel' ? accentNeon : 'rgba(244, 241, 232, 0.88)';
+    ctx.fillRect(26, 0, 16, h);
+    ctx.fillRect(w - 42, 0, 16, h);
 
-    // Center & multi-lane dashed crisp white stripes
-    ctx.fillStyle = 'rgba(252, 249, 240, 0.88)';
+    // Multi-lane dashed white stripes
+    ctx.fillStyle = 'rgba(248, 245, 238, 0.84)';
     const dashPositions = surface === 'busway' ? [0.68] : [0.34, 0.66];
     for (const u of dashPositions) {
-      const lx = Math.round(w * u) - 4;
-      ctx.fillRect(lx, 30, 8, 175);
-      ctx.fillRect(lx, 286, 8, 175);
+      const lx = Math.round(w * u) - 7;
+      ctx.fillRect(lx, 60, 14, 340);
+      ctx.fillRect(lx, 572, 14, 340);
     }
 
-    // Subtle double yellow or crisp dashed centerline for non-busway roads
+    // Crisp weathered yellow dashed centerline on main asphalt/bridge/tunnel roads
     if (surface !== 'busway' && surface !== 'cobble') {
-      ctx.fillStyle = surface === 'tunnel' ? '#FFD54F' : 'rgba(255, 213, 79, 0.72)';
-      ctx.fillRect(w * 0.5 - 3, 24, 6, 195);
-      ctx.fillRect(w * 0.5 - 3, 280, 6, 195);
+      ctx.fillStyle = surface === 'tunnel' ? '#FFD54F' : 'rgba(245, 206, 84, 0.76)';
+      ctx.fillRect(w * 0.5 - 6, 48, 12, 384);
+      ctx.fillRect(w * 0.5 - 6, 560, 12, 384);
+    }
+
+    // Subtle aggregate micro-weathering over paint so markings sit organically INTO the asphalt
+    ctx.fillStyle = 'rgba(40, 44, 52, 0.16)';
+    for (let i = 0; i < 420; i++) {
+      ctx.fillRect(rand() * w, rand() * h, 2 + rand() * 3, 2 + rand() * 3);
     }
   }
 
@@ -307,10 +366,12 @@ function createCurbTexture(curbA: string, curbB: string): THREE.CanvasTexture {
     ctx.fillRect(0, 0, w, h * 0.5);
     ctx.fillStyle = curbB;
     ctx.fillRect(0, h * 0.5, w, h * 0.5);
-    // Crisp dark ink cut line along curb seam
-    ctx.fillStyle = 'rgba(16, 14, 22, 0.45)';
-    ctx.fillRect(0, 0, w, 4);
-    ctx.fillRect(0, h * 0.5 - 2, w, 4);
+    // Subtle concrete expansion joint & light surface wear
+    ctx.fillStyle = 'rgba(24, 24, 28, 0.25)';
+    ctx.fillRect(0, 0, w, 2);
+    ctx.fillRect(0, h * 0.5 - 1, w, 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(0, 2, w, 2);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -327,13 +388,24 @@ function createSidewalkTexture(): THREE.CanvasTexture {
   const canvas = createCanvas(w, h);
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Warm matte light-stone Indonesian pedestrian sidewalk
-    ctx.fillStyle = '#D7CFC3';
+    const rand = makeRoadRand(314159);
+    // Clean honed Indonesian pedestrian concrete paving stone
+    ctx.fillStyle = '#CFC9BE';
     ctx.fillRect(0, 0, w, h);
 
-    // Paving tile seams
-    ctx.strokeStyle = 'rgba(58, 52, 66, 0.28)';
-    ctx.lineWidth = 2;
+    // Subtle tile tone variation
+    for (let y = 0; y < h; y += 64) {
+      for (let x = 0; x < w; x += 64) {
+        const shade = (rand() - 0.5) * 14;
+        const c = Math.round(204 + shade);
+        ctx.fillStyle = `rgb(${c}, ${c - 4}, ${c - 12})`;
+        ctx.fillRect(x + 1, y + 1, 62, 62);
+      }
+    }
+
+    // Fine stone paving seams
+    ctx.strokeStyle = 'rgba(84, 80, 74, 0.24)';
+    ctx.lineWidth = 1.5;
     for (let x = 0; x <= w; x += 64) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
@@ -347,17 +419,15 @@ function createSidewalkTexture(): THREE.CanvasTexture {
       ctx.stroke();
     }
 
-    // Signature Indonesian bright yellow blind-tactile guiding block strip!
+    // Authentic Indonesian bright yellow tactile blind-guiding block strip
     const tx = Math.round(w * 0.28);
     const tw = Math.round(w * 0.16);
-    ctx.fillStyle = '#F2C200';
+    ctx.fillStyle = '#E5B91C';
     ctx.fillRect(tx, 0, tw, h);
-    ctx.fillStyle = '#C99700';
+    ctx.fillStyle = '#C49910';
     for (let rx = tx + 6; rx < tx + tw - 4; rx += 9) {
       ctx.fillRect(rx, 0, 3, h);
     }
-    ctx.strokeStyle = 'rgba(40, 32, 16, 0.35)';
-    ctx.strokeRect(tx, 0, tw, h);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -589,15 +659,16 @@ function buildRoadDeckAndGroups(
   }
   geom.setIndex(indices);
 
-  const grain = getPaperGrainTexture();
+  const asphaltBump = getAsphaltMicroBumpTexture();
   const materials = surfaceList.map((surf) => {
     const tex = createRoadSurfaceTexture(circuit.palette.asphalt, surf, circuit.palette.accentNeon);
     return new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: surf === 'cobble' ? 0.92 : 0.88,
-      metalness: 0.02,
-      bumpMap: grain,
-      bumpScale: 0.012,
+      roughness: surf === 'cobble' ? 0.86 : 0.78,
+      metalness: 0.06,
+      envMapIntensity: 0.45,
+      bumpMap: asphaltBump,
+      bumpScale: surf === 'cobble' ? 0.014 : 0.008,
     });
   });
 
@@ -730,7 +801,9 @@ function buildCurbsSidewalksAndUnderside(
   const sidewalkTex = createSidewalkTexture();
   const sidewalkMat = createPaperMaterial('#FFFFFF', {
     map: sidewalkTex,
-    roughness: 0.94,
+    roughness: 0.86,
+    metalness: 0.02,
+    envMapIntensity: 0.38,
     flatShading: false,
   });
 
@@ -991,10 +1064,11 @@ function buildRampMesh(ramp: RampDef, spline: TrackSpline): THREE.Mesh {
     map: tex,
     emissive: new THREE.Color(emissiveColor),
     emissiveMap: tex,
-    emissiveIntensity: 0.55,
-    roughness: 0.65,
-    metalness: 0.15,
-    flatShading: true,
+    emissiveIntensity: 0.52,
+    roughness: 0.42,
+    metalness: 0.22,
+    envMapIntensity: 0.9,
+    flatShading: false,
   });
 
   const mesh = new THREE.Mesh(geom, mat);

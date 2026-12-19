@@ -5,12 +5,17 @@ export interface PaperMaterialOptions {
   metalness?: number;
   emissive?: string | number;
   emissiveIntensity?: number;
+  emissiveMap?: THREE.Texture;
+  envMapIntensity?: number;
   side?: THREE.Side;
   flatShading?: boolean;
   foil?: boolean;
   transparent?: boolean;
   opacity?: number;
   map?: THREE.Texture;
+  bumpMap?: THREE.Texture;
+  bumpScale?: number;
+  roughnessMap?: THREE.Texture;
   alphaTest?: number;
 }
 
@@ -24,8 +29,23 @@ export interface SignTextureOptions {
   style?: 'rppj-green' | 'rppj-blue' | 'warung' | 'neon' | 'heritage' | 'warning';
 }
 
+export interface ArchitecturalFacadeTextures {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+}
+
 let cachedPaperGrain: THREE.CanvasTexture | null = null;
+let cachedAsphaltBump: THREE.CanvasTexture | null = null;
+const sharedTextures = new Set<THREE.Texture>();
+const skyscraperFacadeCache = new Map<string, ArchitecturalFacadeTextures>();
+const colonialFacadeCache = new Map<string, ArchitecturalFacadeTextures>();
 const sheetImageCache = new Map<string, Promise<HTMLImageElement>>();
+
+/** Returns true if the given texture belongs to the global material cache and must NOT be disposed on track switch. */
+export function isSharedTexture(tex: THREE.Texture | null | undefined): boolean {
+  if (!tex) return false;
+  return tex === cachedPaperGrain || tex === cachedAsphaltBump || sharedTextures.has(tex);
+}
 
 function createOffscreenCanvas(width: number, height: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -112,28 +132,64 @@ export function getPaperGrainTexture(): THREE.CanvasTexture {
   tex.repeat.set(3, 3);
   tex.needsUpdate = true;
   cachedPaperGrain = tex;
+  sharedTextures.add(tex);
   return tex;
 }
 
 /**
- * Creates a stylized Comic Pop-Up Diorama material:
- * - Default: dead-matte 250-300gsm cardstock (roughness 0.94, metalness 0.0, fine paper grain bump, flatShading).
- * - When `foil: true`: reflective metallic-acetate foil for SCBD glass bands & neon accents.
+ * Fine mineral-aggregate asphalt micro-bump texture (256x256, RepeatWrapping).
+ * Replaces heavy cardstock grain on road decks & sidewalks for crisp grounded tarmac.
+ */
+export function getAsphaltMicroBumpTexture(): THREE.CanvasTexture {
+  if (cachedAsphaltBump) return cachedAsphaltBump;
+
+  const size = 256;
+  const canvas = createOffscreenCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const rand = mulberry32(80802026);
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    for (let i = 0; i < size * size; i++) {
+      // Fine tight aggregate grit centered around neutral 128
+      const grit = (rand() - 0.5) * 44 + (rand() - 0.5) * 22;
+      const v = Math.max(0, Math.min(255, Math.round(128 + grit)));
+      const idx = i * 4;
+      data[idx] = v;
+      data[idx + 1] = v;
+      data[idx + 2] = v;
+      data[idx + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 12);
+  tex.needsUpdate = true;
+  cachedAsphaltBump = tex;
+  sharedTextures.add(tex);
+  return tex;
+}
+
+/**
+ * Creates a clean, grounded architectural PBR material:
+ * - Default: smooth satin-matte architectural finish (`flatShading: false`, `roughness: 0.78`, `metalness: 0.04`, `envMapIntensity: 0.65`).
+ * - When `foil: true`: reflective sky-catching architectural glass / metallic trim (`roughness: 0.14`, `metalness: 0.65`, `envMapIntensity: 1.4`).
  */
 export function createPaperMaterial(
   color: string | number,
   options: PaperMaterialOptions = {},
 ): THREE.MeshStandardMaterial {
   const isFoil = options.foil === true;
-  const grain = getPaperGrainTexture();
 
   const params: THREE.MeshStandardMaterialParameters = {
     color: new THREE.Color(color),
-    roughness: options.roughness ?? (isFoil ? 0.24 : 0.94),
-    metalness: options.metalness ?? (isFoil ? 0.72 : 0.0),
-    flatShading: options.flatShading ?? true,
-    bumpMap: grain,
-    bumpScale: isFoil ? 0.004 : 0.018,
+    roughness: options.roughness ?? (isFoil ? 0.14 : 0.78),
+    metalness: options.metalness ?? (isFoil ? 0.65 : 0.04),
+    envMapIntensity: options.envMapIntensity ?? (isFoil ? 1.4 : 0.65),
+    flatShading: options.flatShading ?? false,
     side: options.side ?? THREE.FrontSide,
     transparent: options.transparent ?? false,
     opacity: options.opacity ?? 1.0,
@@ -143,8 +199,18 @@ export function createPaperMaterial(
     params.emissive = new THREE.Color(options.emissive);
     params.emissiveIntensity = options.emissiveIntensity ?? 1.0;
   }
+  if (options.emissiveMap) {
+    params.emissiveMap = options.emissiveMap;
+  }
   if (options.map) {
     params.map = options.map;
+  }
+  if (options.bumpMap) {
+    params.bumpMap = options.bumpMap;
+    params.bumpScale = options.bumpScale ?? 0.008;
+  }
+  if (options.roughnessMap) {
+    params.roughnessMap = options.roughnessMap;
   }
   if (options.alphaTest !== undefined) {
     params.alphaTest = options.alphaTest;
@@ -154,16 +220,18 @@ export function createPaperMaterial(
 }
 
 /**
- * Bakes 4-step quantized toon lighting directly into vertex colors tinted by `shadowTint`
- * (inspired by Meter Down + xikhar/papercraft world-tinted shadows) for ultra-fast crisp shading.
+ * Bakes smooth sunlit/sky-ambient architectural shading into vertex colors
+ * so landmark buildings read sculpted and solid under dynamic directional sun & PMREM sky reflections.
  */
 export function createBakedToonMesh(
   geometry: THREE.BufferGeometry,
   baseColor: string | number,
-  shadowTint: string | number = '#36285A',
+  shadowTint: string | number = '#343A52',
 ): THREE.Mesh {
-  const geom = geometry.index ? geometry.toNonIndexed() : geometry.clone();
-  geom.computeVertexNormals();
+  const geom = geometry.clone();
+  if (!geom.getAttribute('normal')) {
+    geom.computeVertexNormals();
+  }
 
   const posAttr = geom.getAttribute('position');
   const normAttr = geom.getAttribute('normal');
@@ -172,12 +240,11 @@ export function createBakedToonMesh(
 
   const base = new THREE.Color(baseColor);
   const tint = new THREE.Color(shadowTint);
+  const warmSun = new THREE.Color('#FFF5E2');
 
-  // World-tinted shadow tone (never muddy grey!) and crisp sunlit highlight
-  const shadowColor = base.clone().multiplyScalar(0.54).lerp(tint, 0.44);
-  const midShadowColor = base.clone().multiplyScalar(0.78).lerp(tint, 0.2);
+  const shadowColor = base.clone().multiplyScalar(0.74).lerp(tint, 0.22);
   const litColor = base.clone();
-  const topHighlight = base.clone().lerp(new THREE.Color('#FFF6E6'), 0.16);
+  const topHighlight = base.clone().lerp(warmSun, 0.11);
 
   const keyLight = new THREE.Vector3(0.52, 0.78, 0.34).normalize();
   const normal = new THREE.Vector3();
@@ -186,17 +253,13 @@ export function createBakedToonMesh(
   for (let i = 0; i < count; i++) {
     normal.fromBufferAttribute(normAttr, i).normalize();
     const ndl = normal.dot(keyLight);
-    const skyBias = normal.y * 0.14;
-    const tone = ndl * 0.86 + skyBias;
+    const skyBias = normal.y * 0.16;
+    const tone = Math.max(0, Math.min(1, (ndl * 0.72 + skyBias + 0.55) / 1.4));
 
-    if (tone > 0.56) {
-      out.copy(topHighlight);
-    } else if (tone > 0.18) {
-      out.copy(litColor);
-    } else if (tone > -0.22) {
-      out.copy(midShadowColor);
+    if (tone < 0.55) {
+      out.copy(shadowColor).lerp(litColor, tone / 0.55);
     } else {
-      out.copy(shadowColor);
+      out.copy(litColor).lerp(topHighlight, (tone - 0.55) / 0.45);
     }
 
     const idx = i * 3;
@@ -210,11 +273,10 @@ export function createBakedToonMesh(
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.94,
-    metalness: 0.0,
-    flatShading: true,
-    bumpMap: getPaperGrainTexture(),
-    bumpScale: 0.014,
+    roughness: 0.74,
+    metalness: 0.04,
+    envMapIntensity: 0.62,
+    flatShading: false,
   });
 
   const mesh = new THREE.Mesh(geom, mat);
@@ -224,24 +286,350 @@ export function createBakedToonMesh(
 }
 
 /**
- * Adds crisp thin cardstock cut-edge / fold crease lines via EdgesGeometry(geometry, 26).
+ * Clean zero-overhead no-op replacing legacy cartoon wireframe edges.
+ * Returns an invisible empty LineSegments (NOT attached to the mesh) so zero black wireframes pollute the world.
  */
 export function addPaperCutEdge(
-  mesh: THREE.Mesh,
-  edgeColor: string | number = '#1E1A2B',
-  opacity: number = 0.42,
+  _mesh: THREE.Mesh,
+  _edgeColor: string | number = '#1E1A2B',
+  _opacity: number = 0.0,
 ): THREE.LineSegments {
-  const edges = new THREE.EdgesGeometry(mesh.geometry, 26);
-  const mat = new THREE.LineBasicMaterial({
-    color: new THREE.Color(edgeColor),
-    transparent: opacity < 0.999,
-    opacity,
-    depthWrite: false,
-  });
-  const lines = new THREE.LineSegments(edges, mat);
-  lines.renderOrder = 1;
-  mesh.add(lines);
-  return lines;
+  const empty = new THREE.LineSegments();
+  empty.visible = false;
+  return empty;
+}
+
+/**
+ * Procedural 512x512 realistic modern glass curtain-wall skyscraper facade texture (+ matching emissiveMap).
+ * Features reflective sky-tinted glass panes, subtle aluminum mullions, darker floor spandrel bands,
+ * interior depth blinds, and scattered warm lit interior office windows. Cached by parameters.
+ */
+export function createSkyscraperFacadeTexture(
+  glassTint: string = '#3A6B8C',
+  frameColor: string = '#8E9AA8',
+  warmLightRatio: number = 0.28,
+  seed: number = 1,
+): ArchitecturalFacadeTextures {
+  const key = `${glassTint}|${frameColor}|${warmLightRatio.toFixed(2)}|${seed}`;
+  const cached = skyscraperFacadeCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const mapCanvas = createOffscreenCanvas(size, size);
+  const emCanvas = createOffscreenCanvas(size, size);
+  const ctx = mapCanvas.getContext('2d');
+  const emCtx = emCanvas.getContext('2d');
+
+  if (ctx && emCtx) {
+    const rand = mulberry32(seed * 9187 + 44123);
+    const baseGlass = new THREE.Color(glassTint);
+    const darkGlass = baseGlass.clone().multiplyScalar(0.52);
+    const brightGlass = baseGlass.clone().lerp(new THREE.Color('#D8EEFF'), 0.28);
+    const spandrel = baseGlass.clone().multiplyScalar(0.32).lerp(new THREE.Color('#1B2432'), 0.55);
+
+    ctx.fillStyle = `#${spandrel.getHexString()}`;
+    ctx.fillRect(0, 0, size, size);
+
+    emCtx.fillStyle = '#000000';
+    emCtx.fillRect(0, 0, size, size);
+
+    const floors = 12;
+    const bays = 8;
+    const floorH = size / floors;
+    const bayW = size / bays;
+    const spandrelH = Math.round(floorH * 0.24);
+    const mullionW = 4;
+
+    for (let f = 0; f < floors; f++) {
+      const fy = f * floorH;
+      const winY = fy + spandrelH;
+      const winH = floorH - spandrelH - 2;
+
+      // Subtle dark structural floor spandrel slab with thin aluminum trim highlight
+      ctx.fillStyle = `#${spandrel.getHexString()}`;
+      ctx.fillRect(0, fy, size, spandrelH);
+      ctx.fillStyle = frameColor;
+      ctx.globalAlpha = 0.55;
+      ctx.fillRect(0, fy + spandrelH - 2, size, 2);
+      ctx.globalAlpha = 1;
+
+      // Occasional horizontal mechanical floor louver band
+      const isMechFloor = f === 5 && seed % 2 === 0;
+
+      for (let b = 0; b < bays; b++) {
+        const bx = b * bayW;
+        const winX = bx + mullionW * 0.5;
+        const winW = bayW - mullionW;
+
+        if (isMechFloor) {
+          ctx.fillStyle = '#252C38';
+          ctx.fillRect(winX, winY, winW, winH);
+          ctx.fillStyle = 'rgba(255,255,255,0.08)';
+          for (let ly = winY + 3; ly < winY + winH; ly += 4) {
+            ctx.fillRect(winX, ly, winW, 1.5);
+          }
+          continue;
+        }
+
+        const rVal = rand();
+        const isLitWarm = rVal < warmLightRatio;
+        const isLitCool = !isLitWarm && rVal < warmLightRatio + 0.08;
+
+        if (isLitWarm) {
+          // Warm sunlit / illuminated Jakarta office interior
+          const warmth = rand();
+          const topCol = warmth > 0.5 ? '#FFE7B3' : '#FFD488';
+          const botCol = warmth > 0.5 ? '#C8924C' : '#A9783E';
+          const g = ctx.createLinearGradient(winX, winY, winX, winY + winH);
+          g.addColorStop(0, topCol);
+          g.addColorStop(0.65, '#E4B168');
+          g.addColorStop(1, botCol);
+          ctx.fillStyle = g;
+          ctx.fillRect(winX, winY, winW, winH);
+
+          // Interior ceiling fluorescent bar hint & desk silhouette
+          ctx.fillStyle = 'rgba(255, 250, 232, 0.75)';
+          ctx.fillRect(winX + 4, winY + 2, winW - 8, 3);
+          ctx.fillStyle = 'rgba(42, 34, 28, 0.25)';
+          ctx.fillRect(winX + 3, winY + winH * 0.68, winW - 6, winH * 0.32);
+
+          // Emissive map matches lit interior window!
+          const eg = emCtx.createLinearGradient(winX, winY, winX, winY + winH);
+          eg.addColorStop(0, warmth > 0.5 ? '#FFE5A3' : '#FFCC73');
+          eg.addColorStop(1, '#9E6B2D');
+          emCtx.fillStyle = eg;
+          emCtx.fillRect(winX + 1, winY + 1, winW - 2, winH - 2);
+        } else if (isLitCool) {
+          // Modern cool LED office glow
+          const g = ctx.createLinearGradient(winX, winY, winX, winY + winH);
+          g.addColorStop(0, '#D4F0FF');
+          g.addColorStop(1, '#5A8CAE');
+          ctx.fillStyle = g;
+          ctx.fillRect(winX, winY, winW, winH);
+
+          emCtx.fillStyle = '#6FB5DB';
+          emCtx.fillRect(winX + 1, winY + 1, winW - 2, winH - 2);
+        } else {
+          // Reflective tinted glass pane with subtle diagonal sky sheen & interior depth variation
+          const paneTone = rand();
+          const cTop = brightGlass.clone().lerp(baseGlass, paneTone * 0.65);
+          const cBot = darkGlass.clone().lerp(baseGlass, (1 - paneTone) * 0.35);
+          const g = ctx.createLinearGradient(winX, winY, winX + winW * 0.4, winY + winH);
+          g.addColorStop(0, `#${cTop.getHexString()}`);
+          g.addColorStop(0.55, `#${baseGlass.getHexString()}`);
+          g.addColorStop(1, `#${cBot.getHexString()}`);
+          ctx.fillStyle = g;
+          ctx.fillRect(winX, winY, winW, winH);
+
+          // Subtle partial window blinds on ~35% of panes
+          if (rand() < 0.35) {
+            const blindH = winH * (0.25 + rand() * 0.35);
+            ctx.fillStyle = 'rgba(220, 232, 245, 0.16)';
+            ctx.fillRect(winX, winY, winW, blindH);
+          }
+
+          // Crisp subtle specular diagonal glass reflection streak
+          if (rand() < 0.42) {
+            ctx.fillStyle = 'rgba(255, 246, 228, 0.11)';
+            ctx.beginPath();
+            ctx.moveTo(winX, winY);
+            ctx.lineTo(winX + winW * 0.55, winY);
+            ctx.lineTo(winX + winW * 0.18, winY + winH);
+            ctx.lineTo(winX, winY + winH);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+
+        // Crisp slender aluminum vertical mullion + inner transom
+        ctx.fillStyle = frameColor;
+        ctx.fillRect(bx, fy, mullionW * 0.5, floorH);
+        ctx.fillRect(bx + bayW - mullionW * 0.5, fy, mullionW * 0.5, floorH);
+        ctx.fillStyle = 'rgba(20, 28, 38, 0.35)';
+        ctx.fillRect(winX, winY + Math.round(winH * 0.52), winW, 1.5);
+      }
+    }
+  }
+
+  const map = new THREE.CanvasTexture(mapCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+  map.needsUpdate = true;
+
+  const emissiveMap = new THREE.CanvasTexture(emCanvas);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.anisotropy = 4;
+  emissiveMap.needsUpdate = true;
+
+  sharedTextures.add(map);
+  sharedTextures.add(emissiveMap);
+
+  const result = { map, emissiveMap };
+  skyscraperFacadeCache.set(key, result);
+  return result;
+}
+
+/**
+ * Procedural 512x512 warm plaster/stucco colonial heritage facade texture (+ matching emissiveMap)
+ * for Surabaya Jl. Tunjungan Art Deco shophouses & heritage districts.
+ * Features organic stucco variation, cornice moldings, recessed arched colonial windows with
+ * dark timber louvered shutters (krepyak), and softly lit warm interior panes.
+ */
+export function createColonialFacadeTexture(
+  wallColor: string = '#EDE0C8',
+  shutterColor: string = '#2B4437',
+  seed: number = 1,
+): ArchitecturalFacadeTextures {
+  const key = `${wallColor}|${shutterColor}|${seed}`;
+  const cached = colonialFacadeCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const mapCanvas = createOffscreenCanvas(size, size);
+  const emCanvas = createOffscreenCanvas(size, size);
+  const ctx = mapCanvas.getContext('2d');
+  const emCtx = emCanvas.getContext('2d');
+
+  if (ctx && emCtx) {
+    const rand = mulberry32(seed * 6173 + 19451);
+    const wall = new THREE.Color(wallColor);
+    const plasterHi = wall.clone().lerp(new THREE.Color('#FFFBF0'), 0.24);
+    const plasterLo = wall.clone().multiplyScalar(0.84);
+    const shutter = new THREE.Color(shutterColor);
+    const shutterDark = shutter.clone().multiplyScalar(0.62);
+
+    // Base warm stucco gradient (slightly weathered darker near base)
+    const wallGrad = ctx.createLinearGradient(0, 0, 0, size);
+    wallGrad.addColorStop(0, `#${plasterHi.getHexString()}`);
+    wallGrad.addColorStop(0.5, `#${wall.getHexString()}`);
+    wallGrad.addColorStop(1, `#${plasterLo.getHexString()}`);
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    emCtx.fillStyle = '#000000';
+    emCtx.fillRect(0, 0, size, size);
+
+    // Subtle organic stucco plaster micro-mottling (clean & painterly, zero cartoon noise)
+    for (let i = 0; i < 650; i++) {
+      const px = rand() * size;
+      const py = rand() * size;
+      const r = 4 + rand() * 14;
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 250, 238, 0.045)' : 'rgba(92, 72, 54, 0.045)';
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Architectural cornice & Art Deco stringcourse moldings with soft underside drop shadows
+    const moldings = [0, Math.round(size * 0.48), size - 18];
+    for (const my of moldings) {
+      ctx.fillStyle = `#${plasterHi.getHexString()}`;
+      ctx.fillRect(0, my, size, 16);
+      ctx.fillStyle = 'rgba(64, 48, 36, 0.22)';
+      ctx.fillRect(0, my + 16, size, 6);
+    }
+
+    // 2 upper heritage stories x 4 recessed arched colonial window bays
+    const rows = 2;
+    const cols = 4;
+    const cellW = size / cols;
+    const cellH = size / rows;
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const cx = c * cellW + cellW * 0.5;
+        const wy = r * cellH + cellH * 0.22;
+        const winW = cellW * 0.54;
+        const winH = cellH * 0.6;
+        const archR = winW * 0.5;
+
+        // Recessed shadow reveal around window opening
+        ctx.fillStyle = 'rgba(58, 42, 30, 0.34)';
+        ctx.beginPath();
+        ctx.arc(cx, wy + archR * 0.55, archR + 4, Math.PI, 0);
+        ctx.lineTo(cx + archR + 4, wy + winH + 4);
+        ctx.lineTo(cx - archR - 4, wy + winH + 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm lit interior glass OR reflective dusky glass
+        const lit = rand() < 0.58;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, wy + archR * 0.55, archR, Math.PI, 0);
+        ctx.lineTo(cx + archR, wy + winH);
+        ctx.lineTo(cx - archR, wy + winH);
+        ctx.closePath();
+        ctx.clip();
+
+        if (lit) {
+          const ig = ctx.createLinearGradient(cx, wy, cx, wy + winH);
+          ig.addColorStop(0, '#FFF1C8');
+          ig.addColorStop(0.7, '#E8B86A');
+          ig.addColorStop(1, '#B38042');
+          ctx.fillStyle = ig;
+          ctx.fillRect(cx - archR, wy - 4, winW, winH + 8);
+
+          emCtx.fillStyle = '#D99E4E';
+          emCtx.fillRect(cx - archR * 0.42, wy + archR * 0.35, winW * 0.42, winH - archR * 0.45);
+        } else {
+          const gg = ctx.createLinearGradient(cx - archR, wy, cx + archR, wy + winH);
+          gg.addColorStop(0, '#5A7B92');
+          gg.addColorStop(1, '#263848');
+          ctx.fillStyle = gg;
+          ctx.fillRect(cx - archR, wy - 4, winW, winH + 8);
+        }
+
+        // Flanking louvered timber krepyak shutter leaves (partially open!)
+        const leafW = winW * 0.27;
+        for (const sx of [cx - archR, cx + archR - leafW]) {
+          ctx.fillStyle = `#${shutter.getHexString()}`;
+          ctx.fillRect(sx, wy + 2, leafW, winH);
+          ctx.fillStyle = `#${shutterDark.getHexString()}`;
+          for (let ly = wy + 8; ly < wy + winH - 4; ly += 6) {
+            ctx.fillRect(sx + 2, ly, leafW - 4, 2);
+          }
+        }
+
+        // Delicate white timber mullion crossbars inside glass
+        ctx.fillStyle = '#F5EFE2';
+        ctx.fillRect(cx - 1.5, wy, 3, winH);
+        ctx.fillRect(cx - archR, wy + winH * 0.48, winW, 3);
+        ctx.restore();
+
+        // Carved cream plaster window sill ledge + soft underside shadow
+        ctx.fillStyle = `#${plasterHi.getHexString()}`;
+        ctx.fillRect(cx - archR - 6, wy + winH, winW + 12, 9);
+        ctx.fillStyle = 'rgba(58, 42, 30, 0.26)';
+        ctx.fillRect(cx - archR - 4, wy + winH + 9, winW + 8, 5);
+      }
+    }
+  }
+
+  const map = new THREE.CanvasTexture(mapCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+  map.needsUpdate = true;
+
+  const emissiveMap = new THREE.CanvasTexture(emCanvas);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.anisotropy = 4;
+  emissiveMap.needsUpdate = true;
+
+  sharedTextures.add(map);
+  sharedTextures.add(emissiveMap);
+
+  const result = { map, emissiveMap };
+  colonialFacadeCache.set(key, result);
+  return result;
 }
 
 function fitFontSize(

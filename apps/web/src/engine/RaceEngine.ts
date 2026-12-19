@@ -3,8 +3,10 @@ import {
   getCircuit,
   getTrackSpline,
   getVehicle,
+  type CircuitDef,
   type CombatEvent,
   type GhostFrame,
+  type TrackSpline,
   type VehicleInput,
   type VehicleSimState,
 } from '@brum/shared';
@@ -28,7 +30,7 @@ import {
   type VehicleStepContext,
 } from './VehicleController';
 
-const COUNTDOWN_DURATION_MS = 3000;
+const COUNTDOWN_DURATION_MS = 2700;
 const MAX_FRAME_DT = 0.05;
 const MAX_SUBSTEPS = 4;
 const MAX_RECENT_EVENTS = 16;
@@ -78,8 +80,8 @@ export class RaceEngine {
   private targetTimeScale = 1.0;
 
   private countdownBeepStage = 4; // 4 -> 3 -> 2 -> 1 -> 0 (GO!)
-  private popupCueStage = 3; // 3 -> 2 -> 1 -> 0
   private countdownRevMs = 0;
+  private ambientElapsedMs = 0;
   private hornCooldownMs = 0;
   private eventCounter = 0;
   private calloutCounter = 0;
@@ -95,8 +97,87 @@ export class RaceEngine {
   }
 
   /**
+   * Build (or fast-swap) a Live 3D Preview scene on the starting grid with ambient cruising traffic
+   * and idle engine revving, ready to transition straight into countdown via `beginCountdownFromPreview()`.
+   */
+  public async setupPreview(options: RaceStartOptions): Promise<RaceRuntimeState> {
+    if (!this.initialized) {
+      await this.init();
+    }
+
+    const circuit = getCircuit(options.circuitId);
+    const spline = getTrackSpline(options.circuitId);
+    const totalLaps = Math.max(1, Math.min(5, options.laps ?? circuit.laps));
+    const aiCount = Math.max(0, Math.min(7, options.aiCount ?? 7));
+
+    // Fast-swap vehicle and/or weather on the SAME circuit without rebuilding Rapier track colliders!
+    if (this.state && this.state.phase === 'preview' && this.state.circuit.id === options.circuitId) {
+      const st = this.state;
+      st.weatherId = options.weatherId;
+      st.totalLaps = totalLaps;
+      st.paused = false;
+
+      if (options.ghostFrames !== undefined) {
+        this.ghostSystem.reset(options.ghostFrames ?? null);
+        st.ghostFrame = this.ghostSystem.samplePlayback(0);
+        st.ghostEnabled = this.ghostSystem.isPlaybackEnabled();
+      }
+
+      const currPlayer = st.racers[st.playerIndex];
+      const desiredTotalRacers = Math.min(VEHICLES.length, aiCount + 1);
+      if (!currPlayer || currPlayer.vehicleId !== options.vehicleId || st.racers.length !== desiredTotalRacers) {
+        this.rapierWorld.clearChassisBodies();
+        const { racers, playerSlot } = this.spawnGridRacers(options, circuit, spline, aiCount);
+        st.racers = racers;
+        st.playerIndex = playerSlot;
+      }
+
+      return st;
+    }
+
+    // Full build for a fresh preview or switched circuit
+    this.buildSessionState(options, circuit, spline, totalLaps, aiCount, 'preview');
+    return this.state!;
+  }
+
+  /**
+   * Transition seamlessly from Live 3D Preview (`phase === 'preview'`) directly into
+   * the 2.7s race countdown without rebuilding track colliders or teleporting ambient traffic.
+   */
+  public beginCountdownFromPreview(ghostFrames?: GhostFrame[] | null): void {
+    const st = this.state;
+    if (!st) return;
+
+    st.phase = 'countdown';
+    st.raceTimeMs = 0;
+    st.countdownMs = COUNTDOWN_DURATION_MS;
+    st.introProgress01 = 0;
+    st.paused = false;
+    st.callouts.length = 0;
+    st.toasts.length = 0;
+    st.recentEvents.length = 0;
+    st.audioCues.length = 0;
+    st.homingTargetId = null;
+    st.timeScale = 1.0;
+    st.shakeIntensity = 0;
+
+    this.accumulator = 0;
+    this.slowMoRemainingMs = 0;
+    this.targetTimeScale = 1.0;
+    this.countdownBeepStage = 4;
+    this.countdownRevMs = 0;
+    this.consumeEdgeTriggers();
+
+    if (ghostFrames !== undefined) {
+      this.ghostSystem.reset(ghostFrames ?? null);
+      st.ghostFrame = this.ghostSystem.samplePlayback(0);
+      st.ghostEnabled = this.ghostSystem.isPlaybackEnabled();
+    }
+  }
+
+  /**
    * Build the track, spawn player + 7 Indonesian rivals, reset pickups/traffic/ghost,
-   * and start the 3.0s Pop-Up Diorama countdown.
+   * and start the crisp 2.7s street-race countdown.
    */
   public async startRace(options: RaceStartOptions): Promise<void> {
     if (!this.initialized) {
@@ -108,14 +189,81 @@ export class RaceEngine {
     const totalLaps = Math.max(1, Math.min(5, options.laps ?? circuit.laps));
     const aiCount = Math.max(0, Math.min(7, options.aiCount ?? 7));
 
+    this.buildSessionState(options, circuit, spline, totalLaps, aiCount, 'countdown');
+  }
+
+  private buildSessionState(
+    options: RaceStartOptions,
+    circuit: CircuitDef,
+    spline: TrackSpline,
+    totalLaps: number,
+    aiCount: number,
+    initialPhase: 'preview' | 'countdown',
+  ): void {
     // Build fresh Rapier world & static track/guardrail colliders
     this.rapierWorld.buildTrack(circuit, spline);
 
-    // Build 8-racer roster: player + up to 7 distinct Indonesian rival vehicles
+    const { racers, playerSlot } = this.spawnGridRacers(options, circuit, spline, aiCount);
+
+    // Reset subsystems
+    this.combatSystem.reset(circuit, spline);
+    this.trafficAndProps.reset(circuit, spline);
+    this.ghostSystem.reset(options.ghostFrames ?? null);
+
+    this.playerInput = createEmptyInput();
+    this.accumulator = 0;
+    this.slowMoRemainingMs = 0;
+    this.targetTimeScale = 1.0;
+    this.countdownBeepStage = 4;
+    this.countdownRevMs = 0;
+    this.ambientElapsedMs = 0;
+    this.hornCooldownMs = 0;
+    this.eventCounter = 0;
+    this.calloutCounter = 0;
+    this.toastCounter = 0;
+
+    this.state = {
+      circuit,
+      spline,
+      weatherId: options.weatherId,
+      phase: initialPhase,
+      raceTimeMs: 0,
+      countdownMs: COUNTDOWN_DURATION_MS,
+      introProgress01: 0,
+      totalLaps,
+      paused: false,
+      racers,
+      playerIndex: playerSlot,
+      ghostFrame: this.ghostSystem.samplePlayback(0),
+      ghostEnabled: this.ghostSystem.isPlaybackEnabled(),
+      itemBoxes: this.combatSystem.itemBoxes,
+      tokens: this.combatSystem.tokens,
+      destructibles: this.trafficAndProps.destructibles,
+      debris: this.trafficAndProps.debris,
+      hazards: this.trafficAndProps.hazards,
+      projectiles: this.combatSystem.projectiles,
+      traps: this.combatSystem.traps,
+      npcTraffic: this.trafficAndProps.npcTraffic,
+      recentEvents: [],
+      callouts: [],
+      toasts: [],
+      homingTargetId: null,
+      timeScale: 1.0,
+      shakeIntensity: 0,
+      audioCues: [],
+    };
+  }
+
+  private spawnGridRacers(
+    options: RaceStartOptions,
+    circuit: CircuitDef,
+    spline: TrackSpline,
+    aiCount: number,
+  ): { racers: VehicleSimState[]; playerSlot: number } {
     const rivalDefs = VEHICLES.filter((v) => v.id !== options.vehicleId).slice(0, aiCount);
     const totalRacers = rivalDefs.length + 1;
-    // Place player in slot 4 (or rear-mid pack) so colorful rivals fill the view right off the line!
-    const playerSlot = Math.min(4, totalRacers - 1);
+    // Place player at staggered slot 2: rivals visible ahead & beside with a clear showroom street view!
+    const playerSlot = Math.min(2, totalRacers - 1);
 
     const racers: VehicleSimState[] = [];
     this.auxMap.clear();
@@ -150,55 +298,8 @@ export class RaceEngine {
     }
 
     const player = racers[playerSlot]!;
-
-    // Reset subsystems
     this.aiManager.reset(racers, player);
-    this.combatSystem.reset(circuit, spline);
-    this.trafficAndProps.reset(circuit, spline);
-    this.ghostSystem.reset(options.ghostFrames ?? null);
-
-    this.playerInput = createEmptyInput();
-    this.accumulator = 0;
-    this.slowMoRemainingMs = 0;
-    this.targetTimeScale = 1.0;
-    this.countdownBeepStage = 4;
-    this.popupCueStage = 3;
-    this.countdownRevMs = 0;
-    this.hornCooldownMs = 0;
-    this.eventCounter = 0;
-    this.calloutCounter = 0;
-    this.toastCounter = 0;
-
-    this.state = {
-      circuit,
-      spline,
-      weatherId: options.weatherId,
-      phase: 'countdown',
-      raceTimeMs: 0,
-      countdownMs: COUNTDOWN_DURATION_MS,
-      introProgress01: 0,
-      totalLaps,
-      paused: false,
-      racers,
-      playerIndex: playerSlot,
-      ghostFrame: this.ghostSystem.samplePlayback(0),
-      ghostEnabled: this.ghostSystem.isPlaybackEnabled(),
-      itemBoxes: this.combatSystem.itemBoxes,
-      tokens: this.combatSystem.tokens,
-      destructibles: this.trafficAndProps.destructibles,
-      debris: this.trafficAndProps.debris,
-      hazards: this.trafficAndProps.hazards,
-      projectiles: this.combatSystem.projectiles,
-      traps: this.combatSystem.traps,
-      npcTraffic: this.trafficAndProps.npcTraffic,
-      recentEvents: [],
-      callouts: [],
-      toasts: [],
-      homingTargetId: null,
-      timeScale: 1.0,
-      shakeIntensity: 0,
-      audioCues: [],
-    };
+    return { racers, playerSlot };
   }
 
   /**
@@ -276,7 +377,7 @@ export class RaceEngine {
       if (Math.abs(1.0 - st.timeScale) < 0.01) st.timeScale = 1.0;
     }
 
-    // Handle 3.0s Pop-Up Diorama Countdown
+    // Handle crisp 2.7s race start countdown (0.9s per beat: 3, 2, 1, GO!)
     if (st.phase === 'countdown') {
       this.stepCountdown(realDtMs);
     }
@@ -337,35 +438,22 @@ export class RaceEngine {
     const st = this.state!;
     st.countdownMs = Math.max(0, st.countdownMs - dtMs);
 
-    // Smooth pop-up diorama unfolding progress (0 -> 1 over the countdown!)
-    const rawIntro = 1 - st.countdownMs / (COUNTDOWN_DURATION_MS - 150);
-    st.introProgress01 = clamp(rawIntro, 0, 1);
+    // Smooth camera/grid intro progress (0 -> 1 over 2.7s countdown; no paper-popup cues!)
+    st.introProgress01 = clamp(1 - st.countdownMs / COUNTDOWN_DURATION_MS, 0, 1);
 
-    // Tactile papercraft pop-up fold cues during diorama unfold
-    if (this.popupCueStage === 3 && st.countdownMs <= 2850) {
-      this.popupCueStage = 2;
-      this.emitAudio({ kind: 'paper-popup', intensity: 0.75, pitch: 0.92 });
-    } else if (this.popupCueStage === 2 && st.countdownMs <= 2100) {
-      this.popupCueStage = 1;
-      this.emitAudio({ kind: 'paper-popup', intensity: 0.78, pitch: 1.04 });
-    } else if (this.popupCueStage === 1 && st.countdownMs <= 1350) {
-      this.popupCueStage = 0;
-      this.emitAudio({ kind: 'paper-popup', intensity: 0.8, pitch: 1.14 });
-    }
-
-    // Track launch rev window for CTR Start Boost!
+    // Track launch rev window during final beat for CTR Start Boost!
     if (st.countdownMs <= 900 && this.playerInput.throttle > 0.35) {
       this.countdownRevMs += dtMs;
     }
 
-    // 3 - 2 - 1 - GASPOL!! beeps
-    if (this.countdownBeepStage === 4 && st.countdownMs <= 2980) {
+    // Crisp 0.9s per beat: 3 (2700ms) -> 2 (1800ms) -> 1 (900ms) -> GASPOL!! (0ms)
+    if (this.countdownBeepStage === 4 && st.countdownMs <= 2680) {
       this.countdownBeepStage = 3;
       this.emitAudio({ kind: 'countdown-beep', intensity: 0.85, pitch: 0.9 });
-    } else if (this.countdownBeepStage === 3 && st.countdownMs <= 2000) {
+    } else if (this.countdownBeepStage === 3 && st.countdownMs <= 1800) {
       this.countdownBeepStage = 2;
       this.emitAudio({ kind: 'countdown-beep', intensity: 0.9, pitch: 1.02 });
-    } else if (this.countdownBeepStage === 2 && st.countdownMs <= 1000) {
+    } else if (this.countdownBeepStage === 2 && st.countdownMs <= 900) {
       this.countdownBeepStage = 1;
       this.emitAudio({ kind: 'countdown-beep', intensity: 0.95, pitch: 1.15 });
     } else if (this.countdownBeepStage >= 1 && st.countdownMs <= 0) {
@@ -394,6 +482,9 @@ export class RaceEngine {
     } else if (st.phase === 'finished') {
       // Keep advancing clock smoothly for callout pruning & post-race cruise animation
       st.raceTimeMs += dtMs;
+    } else {
+      // Live 3D Preview & Countdown: advance ambient street clock so traffic & idle hum feel alive!
+      this.ambientElapsedMs += dtMs;
     }
 
     const player = st.racers[st.playerIndex]!;
@@ -473,9 +564,24 @@ export class RaceEngine {
 
       this.rapierWorld.step(dt);
 
-      // Blend subtle horizontal Rapier collision impulse deltas back cleanly without disturbing vertical suspension
+      // Blend horizontal Rapier collision impulse deltas ONLY when another racer is actually nearby
+      // (preserves real CCD vehicle-to-vehicle bump physics with ZERO phantom road-trimesh braking!)
+      const nearbyRacerSq = 4.5 * 4.5;
       for (let i = 0; i < st.racers.length; i++) {
         const r = st.racers[i]!;
+        let hasNearbyRacer = false;
+        for (let j = 0; j < st.racers.length; j++) {
+          if (i === j) continue;
+          const other = st.racers[j]!;
+          const dx = other.pos.x - r.pos.x;
+          const dz = other.pos.z - r.pos.z;
+          if (dx * dx + dz * dz < nearbyRacerSq) {
+            hasNearbyRacer = true;
+            break;
+          }
+        }
+        if (!hasNearbyRacer) continue;
+
         const post = this.rapierWorld.readChassisFromRapier(r.id);
         const pre = preVelMap.get(r.id);
         if (post && pre) {
@@ -483,19 +589,22 @@ export class RaceEngine {
           const dvz = post.vel.z - pre.z;
           const deltaMag = Math.hypot(dvx, dvz);
           if (deltaMag > 1.2 && deltaMag < 24) {
-            r.vel.x += dvx * 0.25;
-            r.vel.z += dvz * 0.25;
+            const blend = st.raceTimeMs < 5000 ? 0.12 : 0.25;
+            r.vel.x += dvx * blend;
+            r.vel.z += dvz * blend;
           }
         }
       }
     }
 
-    // 3. Step CombatSystem (item boxes, tokens, projectiles, traps, car-to-car Takedowns)
+    // 3. Step CombatSystem & TrafficAndProps (or ambient cruising traffic during Preview/Countdown!)
     if (racingActive) {
       this.combatSystem.step(dt, st.racers, this.auxMap, combatCtx);
 
       // 4. Step TrafficAndProps (destructibles, debris, hazards, moving NPC traffic + SELIP MAUT!)
       this.trafficAndProps.step(dt, st.racers, this.auxMap, trafficCtx);
+    } else {
+      this.trafficAndProps.stepAmbientTraffic(dt, st.circuit, st.spline, this.ambientElapsedMs);
     }
 
     // 5. Update standings (1-indexed rank)

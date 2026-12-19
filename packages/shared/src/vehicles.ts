@@ -7,8 +7,8 @@ import type {
 } from './types.js';
 
 /**
- * Derive responsive arcade vehicle tuning from 1..5 stat ratings with optional per-vehicle overrides.
- * Tuned for ~165..188 km/h cruising top speed and ~230..265 km/h Gaspol Biru (Blue Fire) top speed.
+ * Derive grounded street-racing vehicle tuning from 1..5 stat ratings with optional per-vehicle overrides.
+ * Tuned for ~131..159 km/h cruising top speed and ~165..245 km/h with CTR Fire Tiers + Asphalt Nitro/Shockwave.
  */
 export function derivePhysicsTuning(
   stats: VehicleStats,
@@ -21,9 +21,9 @@ export function derivePhysicsTuning(
   const w = stats.weight - 1;
 
   return {
-    baseMaxSpeedMs: Number((45.0 + s * 1.85).toFixed(2)), // 45.0 .. 52.4 m/s (162 .. 188.6 km/h)
-    accelMs2: Number((22.5 + a * 2.6).toFixed(2)), // 22.5 .. 32.9 m/s^2
-    brakeMs2: Number((34.0 + a * 1.5).toFixed(2)),
+    baseMaxSpeedMs: Number((36.5 + s * 1.65).toFixed(2)), // 36.5 .. 43.1 m/s (131.4 .. 155.2 km/h)
+    accelMs2: Number((16.5 + a * 1.9).toFixed(2)), // 16.5 .. 24.1 m/s^2 (shaped by torque curve)
+    brakeMs2: Number((28.0 + a * 1.4).toFixed(2)),
     turnRateRadS: Number((2.05 + d * 0.14).toFixed(2)),
     lateralGrip: Number((0.88 + d * 0.015).toFixed(3)),
     driftLateralGrip: Number((0.42 - d * 0.025).toFixed(3)),
@@ -53,7 +53,7 @@ export const VEHICLES: readonly VehicleDef[] = [
     physicsTuning: derivePhysicsTuning(
       { speed: 3, accel: 5, drift: 5, weight: 2 },
       { x: 1.75, y: 1.85, z: 3.1 },
-      { driftChargeRate: 1.32, turnRateRadS: 2.72 },
+      { driftChargeRate: 1.32, turnRateRadS: 2.68 },
     ),
     colors: {
       primary: '#0095D9',
@@ -103,7 +103,7 @@ export const VEHICLES: readonly VehicleDef[] = [
     physicsTuning: derivePhysicsTuning(
       { speed: 4, accel: 5, drift: 4, weight: 2 },
       { x: 1.45, y: 1.7, z: 2.85 },
-      { hopImpulseMs: 8.6 },
+      { hopImpulseMs: 8.6, accelMs2: 24.6 },
     ),
     colors: {
       primary: '#00AA13',
@@ -128,7 +128,7 @@ export const VEHICLES: readonly VehicleDef[] = [
     physicsTuning: derivePhysicsTuning(
       { speed: 3, accel: 4, drift: 5, weight: 3 },
       { x: 1.5, y: 1.72, z: 2.95 },
-      { driftTurnBoost: 1.5 },
+      { driftTurnBoost: 1.48 },
     ),
     colors: {
       primary: '#E63963',
@@ -202,7 +202,7 @@ export const VEHICLES: readonly VehicleDef[] = [
     physicsTuning: derivePhysicsTuning(
       { speed: 5, accel: 3, drift: 3, weight: 5 },
       { x: 2.12, y: 1.98, z: 4.75 },
-      { baseMaxSpeedMs: 52.8, massKg: 1950 },
+      { baseMaxSpeedMs: 43.6, massKg: 1950 },
     ),
     colors: {
       primary: '#191D26',
@@ -227,7 +227,7 @@ export const VEHICLES: readonly VehicleDef[] = [
     physicsTuning: derivePhysicsTuning(
       { speed: 5, accel: 2, drift: 3, weight: 5 },
       { x: 2.28, y: 2.65, z: 5.2 },
-      { baseMaxSpeedMs: 53.4, massKg: 2300 },
+      { baseMaxSpeedMs: 44.2, massKg: 2300, accelMs2: 19.6 },
     ),
     colors: {
       primary: '#FF3B30',
