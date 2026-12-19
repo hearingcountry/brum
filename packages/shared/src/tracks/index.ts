@@ -1,0 +1,32 @@
+import type { CircuitDef, CircuitId } from '../types.js';
+import { TrackSpline } from '../spline.js';
+import { JAKARTA_SCBD_CIRCUIT } from './jakarta-scbd.js';
+import { SURABAYA_TUNJUNGAN_CIRCUIT } from './surabaya-tunjungan.js';
+
+export { JAKARTA_SCBD_CIRCUIT } from './jakarta-scbd.js';
+export { SURABAYA_TUNJUNGAN_CIRCUIT } from './surabaya-tunjungan.js';
+
+export const CIRCUITS: readonly CircuitDef[] = [
+  JAKARTA_SCBD_CIRCUIT,
+  SURABAYA_TUNJUNGAN_CIRCUIT,
+];
+
+export const CIRCUITS_BY_ID: Record<CircuitId, CircuitDef> = {
+  'jakarta-scbd': JAKARTA_SCBD_CIRCUIT,
+  'surabaya-tunjungan': SURABAYA_TUNJUNGAN_CIRCUIT,
+};
+
+const splineCache = new Map<CircuitId, TrackSpline>();
+
+export function getCircuit(id: CircuitId): CircuitDef {
+  return CIRCUITS_BY_ID[id];
+}
+
+export function getTrackSpline(id: CircuitId): TrackSpline {
+  let spline = splineCache.get(id);
+  if (!spline) {
+    spline = new TrackSpline(CIRCUITS_BY_ID[id]);
+    splineCache.set(id, spline);
+  }
+  return spline;
+}

@@ -1,0 +1,1047 @@
+import * as THREE from 'three';
+import type {
+  CircuitDef,
+  TrackSpline,
+  Vec3,
+  VehicleId,
+  VehicleSimState,
+  WeatherId,
+} from '@brum/shared';
+import type {
+  CameraMode,
+  PopUpPiece,
+  QualityPreset,
+  RaceRuntimeState,
+  WorldTrackBuild,
+} from '../contracts';
+import { buildJakartaSCBD } from './tracks/buildJakartaSCBD';
+import { buildSurabayaTunjungan } from './tracks/buildSurabayaTunjungan';
+import {
+  buildVehicleMesh,
+  createGhostVehicleMesh,
+  type VehicleVisualRig,
+} from './vehicles/buildVehicleMesh';
+import {
+  createDebrisMesh,
+  createDestructibleMesh,
+  createHazardMesh,
+  createItemBoxMesh,
+  createNpcVehicleMesh,
+  createProjectileMesh,
+  createTokenMesh,
+  createTrapMesh,
+} from './vehicles/buildItemAndNpcMeshes';
+import { BrumPostShader } from './shaders/BrumPostShader';
+import { CameraRig } from './CameraRig';
+import { ParticleSystem } from './ParticleSystem';
+
+type ConcreteTier = '1080p' | '720p' | '540p' | '360p';
+
+const TIER_ORDER: readonly ConcreteTier[] = ['1080p', '720p', '540p', '360p'];
+const TIER_MAX_HEIGHT: Record<ConcreteTier, number> = {
+  '1080p': 1080,
+  '720p': 720,
+  '540p': 540,
+  '360p': 360,
+};
+
+const SKY_VERT = /* glsl */ `
+  varying vec3 vLocalDir;
+  varying vec2 vUv;
+  void main() {
+    vLocalDir = normalize(position);
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const SKY_FRAG = /* glsl */ `
+  precision highp float;
+
+  uniform sampler2D uSkyTex;
+  uniform float uHasTex;
+  uniform vec3 uSkyTop;
+  uniform vec3 uSkyMid;
+  uniform vec3 uSkyHorizon;
+  uniform vec3 uFogColor;
+  uniform float uWeatherDarken;
+  uniform float uWarmBoost;
+
+  varying vec3 vLocalDir;
+  varying vec2 vUv;
+
+  void main() {
+    float h = clamp(vLocalDir.y, -0.2, 1.0);
+    // Procedural vibrant Comic Pop-Up Diorama sky gradient
+    vec3 grad = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.34, max(0.0, h)));
+    grad = mix(grad, uSkyTop, smoothstep(0.28, 0.88, max(0.0, h)));
+
+    vec3 col = grad;
+    if (uHasTex > 0.5) {
+      // Sample Nano Banana sky artwork smoothly across upper hemisphere
+      float az = atan(vLocalDir.x, vLocalDir.z) / (2.0 * 3.14159265) + 0.5;
+      // Mirror horizontally to ensure seamless 360 wrap without seam
+      float uSeamless = abs(fract(az * 2.0) * 2.0 - 1.0);
+      float vSky = clamp(0.18 + h * 0.85, 0.02, 0.98);
+      vec3 texCol = texture2D(uSkyTex, vec2(uSeamless, vSky)).rgb;
+      float texBlend = smoothstep(-0.02, 0.14, h) * 0.72;
+      col = mix(grad, texCol, texBlend);
+    }
+
+    // Adapt sky to weather (rain storm cool darken vs Surabaya 42°C blazing warm glow)
+    col = mix(col, col * vec3(0.58, 0.66, 0.78), uWeatherDarken);
+    col += vec3(0.14, 0.08, 0.01) * uWarmBoost * smoothstep(0.55, 0.02, max(0.0, h));
+
+    // Seamless blend into atmospheric horizon fog!
+    float horizonFog = 1.0 - smoothstep(-0.04, 0.16, h);
+    col = mix(col, uFogColor, horizonFog);
+
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+function easeOutBack(t: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
+
+/**
+ * Master Three.js SceneRenderer for **Brum** ("Comic Pop-Up Diorama").
+ * - Seamless Nano Banana sky dome + weather-adaptive lighting & fog
+ * - Ding Shader-style Auto Adaptive Resolution (1080p / 720p / 540p / 360p)
+ * - 1-pass WebGL2 BrumPostShader with smart bypass
+ * - Pop-Up Papercraft Hinge Unfolding during countdown intro
+ * - Full dynamic actor syncing: 8 vehicles, PB ghost, Paket COD, ⭐ tokens,
+ *   destructibles, flying debris, hazards, projectiles, traps, NPC traffic, particles!
+ */
+export class SceneRenderer {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly cameraRig: CameraRig;
+  private readonly postShader: BrumPostShader;
+  private readonly particles: ParticleSystem;
+  private readonly textureLoader = new THREE.TextureLoader();
+
+  // Lighting & Sky
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
+  private readonly fog: THREE.Fog;
+  private readonly skyMesh: THREE.Mesh;
+  private readonly skyMat: THREE.ShaderMaterial;
+  private skyTex: THREE.Texture | null = null;
+
+  // World & Dynamic Entity Containers
+  private worldTrack: WorldTrackBuild | null = null;
+  private currentCircuit: CircuitDef | null = null;
+  private currentWeather: WeatherId = 'dusk';
+  private popUpDone = false;
+
+  private readonly dynamicRoot = new THREE.Group();
+  private readonly racerRigs = new Map<string, VehicleVisualRig>();
+  private ghostRig: VehicleVisualRig | null = null;
+  private ghostVehicleId: VehicleId | null = null;
+
+  private readonly itemBoxMeshes = new Map<string, THREE.Group>();
+  private readonly tokenMeshes = new Map<string, THREE.Group>();
+  private readonly destructibleMeshes = new Map<string, THREE.Group>();
+  private readonly debrisMeshes = new Map<string, THREE.Mesh>();
+  private readonly hazardMeshes = new Map<string, THREE.Group>();
+  private readonly projectileMeshes = new Map<string, THREE.Group>();
+  private readonly trapMeshes = new Map<string, THREE.Group>();
+  private readonly npcMeshes = new Map<string, THREE.Group>();
+
+  // Quality & Adaptive Resolution state
+  private qualityPreset: QualityPreset = 'auto';
+  private activeTier: ConcreteTier = '1080p';
+  private cssWidth = 1280;
+  private cssHeight = 720;
+  private effectiveFps = 60;
+  private adaptiveTimerSec = 0;
+  private highFpsStreak = 0;
+  private elapsedSec = 0;
+
+  // Reusable scratch vectors (zero per-frame allocations)
+  private readonly tempVec3 = new THREE.Vector3();
+  private readonly tempCamDir = new THREE.Vector3();
+  private readonly tempToTarget = new THREE.Vector3();
+  private readonly playerVec = new THREE.Vector3();
+  private readonly ghostSimState: VehicleSimState;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.cssWidth = Math.max(320, canvas.clientWidth || window.innerWidth || 1280);
+    this.cssHeight = Math.max(180, canvas.clientHeight || window.innerHeight || 720);
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+      stencil: false,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.fog = new THREE.Fog('#D87A6A', 120, 560);
+    this.scene.fog = this.fog;
+
+    this.camera = new THREE.PerspectiveCamera(
+      60,
+      this.cssWidth / Math.max(1, this.cssHeight),
+      0.35,
+      1400,
+    );
+    this.cameraRig = new CameraRig(this.camera);
+
+    // Sky Dome
+    const skyGeo = new THREE.SphereGeometry(960, 28, 18);
+    this.skyMat = new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT,
+      fragmentShader: SKY_FRAG,
+      uniforms: {
+        uSkyTex: { value: null },
+        uHasTex: { value: 0 },
+        uSkyTop: { value: new THREE.Color('#1A2347') },
+        uSkyMid: { value: new THREE.Color('#B84D76') },
+        uSkyHorizon: { value: new THREE.Color('#FF914D') },
+        uFogColor: { value: new THREE.Color('#D87A6A') },
+        uWeatherDarken: { value: 0 },
+        uWarmBoost: { value: 0 },
+      },
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    this.skyMesh = new THREE.Mesh(skyGeo, this.skyMat);
+    this.skyMesh.frustumCulled = false;
+    this.scene.add(this.skyMesh);
+
+    // World-Tinted Comic Pop-Up Diorama Lighting Rig
+    this.hemiLight = new THREE.HemisphereLight('#FFE4C4', '#36285A', 1.15);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight('#FFB36B', 2.25);
+    this.sunLight.position.set(85, 115, 60);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 280;
+    const d = 68;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0008;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.rimLight = new THREE.DirectionalLight('#60A5FA', 0.72);
+    this.rimLight.position.set(-70, 48, -90);
+    this.scene.add(this.rimLight);
+
+    this.scene.add(this.dynamicRoot);
+
+    this.particles = new ParticleSystem();
+    this.scene.add(this.particles.root);
+
+    this.postShader = new BrumPostShader(this.renderer, this.cssWidth, this.cssHeight);
+
+    // Start at balanced high tier if high-DPI laptop/desktop
+    this.activeTier = window.devicePixelRatio > 1.5 ? '720p' : '1080p';
+    this.applyResolution();
+
+    // Reusable dummy VehicleSimState for driving ghost rig smoothly
+    this.ghostSimState = {
+      id: '__pb_ghost',
+      slot: 99,
+      name: 'PB Ghost',
+      vehicleId: 'bajaj-turbo',
+      isPlayer: false,
+      pos: { x: 0, y: 0, z: 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      pitch: 0,
+      roll: 0,
+      speedMs: 36,
+      splineS: 0,
+      lateralX: 0,
+      lap: 1,
+      lapProgress: 0,
+      sectorIndex: 0,
+      rank: 1,
+      grounded: true,
+      inTunnel: false,
+      wrongWay: false,
+      drifting: false,
+      driftDir: 0,
+      driftGauge: 0,
+      driftStage: 0,
+      fireTier: 0,
+      reserveTimerMs: 0,
+      nitro: 0,
+      nitroMode: 'none',
+      perfectWindowActive: false,
+      airborneTimeMs: 0,
+      stuntCombo: 0,
+      stuntPitchAngle: 0,
+      stuntRollAngle: 0,
+      spin360TimerMs: 0,
+      tokens: 0,
+      heldItem: null,
+      shieldTimerMs: 0,
+      stunTimerMs: 0,
+      emakCurseTimerMs: 0,
+      jukirTimerMs: 0,
+      heatLevel: 0,
+      finished: false,
+      finishTimeMs: 0,
+      currentLapStartMs: 0,
+      lapTimesMs: [],
+      sectorBestMs: [],
+      propsSmashed: 0,
+      takedowns: 0,
+      maxSpeedKmh: 0,
+      blueFireTimeMs: 0,
+      driftTier3Count: 0,
+      buswayTimeMs: 0,
+      fountainJumps: 0,
+    };
+  }
+
+  // ==========================================================================
+  // CIRCUIT & WEATHER MANAGEMENT
+  // ==========================================================================
+
+  public loadCircuit(
+    circuit: CircuitDef,
+    spline: TrackSpline,
+    weatherId: WeatherId,
+  ): void {
+    this.clearDynamicEntities();
+
+    if (this.worldTrack) {
+      this.scene.remove(this.worldTrack.root);
+      this.worldTrack.dispose();
+      this.worldTrack = null;
+    }
+
+    this.currentCircuit = circuit;
+    this.popUpDone = false;
+    this.cameraRig.reset();
+    this.particles.reset();
+
+    // Build selected Comic Pop-Up Diorama Indonesian City Track!
+    const builtTrack: WorldTrackBuild =
+      circuit.id === 'jakarta-scbd'
+        ? buildJakartaSCBD(circuit, spline)
+        : buildSurabayaTunjungan(circuit, spline);
+    this.worldTrack = builtTrack;
+    this.scene.add(builtTrack.root);
+
+    // Pre-fold pop-up diorama pieces for the countdown reveal!
+    this.applyPopUpProgress(0);
+
+    // Load Nano Banana Sky Artwork onto seamless dome
+    this.loadSkyTexture(circuit.skyImage);
+
+    // Apply circuit palette & weather atmosphere
+    this.setWeather(weatherId);
+  }
+
+  private loadSkyTexture(url: string): void {
+    if (this.skyTex) {
+      this.skyTex.dispose();
+      this.skyTex = null;
+    }
+    this.skyMat.uniforms.uHasTex!.value = 0;
+
+    if (!url) return;
+    this.textureLoader.load(
+      url,
+      (tex) => {
+        // Ensure we didn't dispose or switch away
+        if (this.currentCircuit && this.currentCircuit.skyImage !== url) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.MirroredRepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        this.skyTex = tex;
+        this.skyMat.uniforms.uSkyTex!.value = tex;
+        this.skyMat.uniforms.uHasTex!.value = 1;
+      },
+      undefined,
+      () => {
+        // Graceful fallback: procedural palette gradient stays active
+        this.skyMat.uniforms.uHasTex!.value = 0;
+      },
+    );
+  }
+
+  public setWeather(weatherId: WeatherId): void {
+    this.currentWeather = weatherId;
+    const pal = this.currentCircuit?.palette;
+
+    const skyTop = new THREE.Color(pal?.skyTop ?? '#1A2347');
+    const skyMid = new THREE.Color(pal?.skyMid ?? '#B84D76');
+    const skyHorizon = new THREE.Color(pal?.skyHorizon ?? '#FF914D');
+    const fogCol = new THREE.Color(pal?.fogColor ?? '#D87A6A');
+    const sunCol = new THREE.Color(pal?.sunColor ?? '#FFB36B');
+    const ambCol = new THREE.Color(pal?.ambientColor ?? '#7C86C9');
+    const shadowTint = new THREE.Color(pal?.shadowTint ?? '#36285A');
+
+    let fogNear = pal?.fogNear ?? 120;
+    let fogFar = pal?.fogFar ?? 560;
+    let sunIntensity = 2.25;
+    let hemiIntensity = 1.15;
+    let weatherDarken = 0;
+    let warmBoost = 0;
+
+    if (weatherId === 'rain') {
+      // Moody Tropical Downpour
+      fogCol.lerp(new THREE.Color('#3B4A66'), 0.68);
+      skyTop.lerp(new THREE.Color('#182236'), 0.65);
+      skyMid.lerp(new THREE.Color('#394866'), 0.65);
+      skyHorizon.lerp(new THREE.Color('#5A6D8A'), 0.65);
+      sunCol.set('#AFC9EB');
+      ambCol.set('#7C93B8');
+      sunIntensity = 1.15;
+      hemiIntensity = 1.25;
+      fogNear = Math.max(55, fogNear * 0.55);
+      fogFar = Math.max(240, fogFar * 0.62);
+      weatherDarken = 0.55;
+      this.renderer.toneMappingExposure = 1.02;
+    } else if (weatherId === 'heat42') {
+      // Blazing 42°C Surabaya Tropical Sun!
+      fogCol.lerp(new THREE.Color('#FFCF86'), 0.42);
+      skyHorizon.lerp(new THREE.Color('#FFF0A8'), 0.45);
+      sunCol.set('#FFF0B8');
+      ambCol.set('#FFE3BD');
+      sunIntensity = 2.75;
+      hemiIntensity = 1.32;
+      fogNear = fogNear * 0.92;
+      fogFar = fogFar * 1.05;
+      warmBoost = 0.85;
+      this.renderer.toneMappingExposure = 1.14;
+    } else {
+      // Vibrant Golden-Hour Dusk
+      this.renderer.toneMappingExposure = 1.08;
+    }
+
+    this.fog.color.copy(fogCol);
+    this.fog.near = fogNear;
+    this.fog.far = fogFar;
+    this.scene.background = fogCol;
+
+    this.hemiLight.color.copy(ambCol);
+    this.hemiLight.groundColor.copy(shadowTint);
+    this.hemiLight.intensity = hemiIntensity;
+
+    this.sunLight.color.copy(sunCol);
+    this.sunLight.intensity = sunIntensity;
+
+    this.skyMat.uniforms.uSkyTop!.value.copy(skyTop);
+    this.skyMat.uniforms.uSkyMid!.value.copy(skyMid);
+    this.skyMat.uniforms.uSkyHorizon!.value.copy(skyHorizon);
+    this.skyMat.uniforms.uFogColor!.value.copy(fogCol);
+    this.skyMat.uniforms.uWeatherDarken!.value = weatherDarken;
+    this.skyMat.uniforms.uWarmBoost!.value = warmBoost;
+  }
+
+  // ==========================================================================
+  // QUALITY PRESETS & AUTO ADAPTIVE RESOLUTION (Ding Shader-inspired)
+  // ==========================================================================
+
+  public setQuality(preset: QualityPreset): void {
+    this.qualityPreset = preset;
+    if (preset !== 'auto') {
+      this.activeTier = preset;
+    } else {
+      this.adaptiveTimerSec = 0;
+      this.highFpsStreak = 0;
+    }
+    this.applyResolution();
+  }
+
+  public getQuality(): QualityPreset {
+    return this.qualityPreset;
+  }
+
+  public getEffectiveFps(): number {
+    return Math.round(this.effectiveFps);
+  }
+
+  private applyResolution(): void {
+    const targetH = TIER_MAX_HEIGHT[this.activeTier];
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scaleFromHeight = targetH / Math.max(1, this.cssHeight);
+    const effectiveRatio = clamp(Math.min(dpr, scaleFromHeight), 0.45, 2.0);
+
+    this.renderer.setPixelRatio(effectiveRatio);
+    this.renderer.setSize(this.cssWidth, this.cssHeight, false);
+
+    const pixelW = Math.max(1, Math.floor(this.cssWidth * effectiveRatio));
+    const pixelH = Math.max(1, Math.floor(this.cssHeight * effectiveRatio));
+    this.postShader.resize(pixelW, pixelH);
+
+    // Scale shadow quality cleanly with tier
+    const wantShadows = this.activeTier !== '360p';
+    if (this.renderer.shadowMap.enabled !== wantShadows) {
+      this.renderer.shadowMap.enabled = wantShadows;
+      this.sunLight.castShadow = wantShadows;
+    }
+    const desiredMapSize = this.activeTier === '1080p' ? 2048 : 1024;
+    if (wantShadows && this.sunLight.shadow.mapSize.x !== desiredMapSize) {
+      this.sunLight.shadow.mapSize.set(desiredMapSize, desiredMapSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+  }
+
+  private updateAdaptiveResolution(dt: number): void {
+    const instantFps = clamp(1 / Math.max(0.004, dt), 10, 144);
+    this.effectiveFps = this.effectiveFps * 0.92 + instantFps * 0.08;
+
+    if (this.qualityPreset !== 'auto') return;
+
+    this.adaptiveTimerSec += dt;
+    if (this.adaptiveTimerSec < 1.4) return;
+    this.adaptiveTimerSec = 0;
+
+    const currentIdx = TIER_ORDER.indexOf(this.activeTier);
+    if (this.effectiveFps < 47 && currentIdx < TIER_ORDER.length - 1) {
+      this.activeTier = TIER_ORDER[currentIdx + 1]!;
+      this.highFpsStreak = 0;
+      this.applyResolution();
+    } else if (this.effectiveFps > 58.2 && currentIdx > 0) {
+      this.highFpsStreak += 1;
+      if (this.highFpsStreak >= 3) {
+        this.activeTier = TIER_ORDER[currentIdx - 1]!;
+        this.highFpsStreak = 0;
+        this.applyResolution();
+      }
+    } else {
+      this.highFpsStreak = 0;
+    }
+  }
+
+  // ==========================================================================
+  // CAMERA & PROJECTION API
+  // ==========================================================================
+
+  public cycleCameraMode(): CameraMode {
+    return this.cameraRig.cycleMode();
+  }
+
+  public toggleCinematicCamera(): CameraMode {
+    return this.cameraRig.toggleCinematic();
+  }
+
+  public getCameraMode(): CameraMode {
+    return this.cameraRig.getMode();
+  }
+
+  public getCamera(): THREE.PerspectiveCamera {
+    return this.camera;
+  }
+
+  public projectToScreen(
+    pos: Vec3,
+    width: number,
+    height: number,
+  ): { x: number; y: number; visible: boolean; scale: number } {
+    this.tempVec3.set(pos.x, pos.y, pos.z);
+    this.camera.getWorldDirection(this.tempCamDir);
+    this.tempToTarget.copy(this.tempVec3).sub(this.camera.position);
+    const dist = this.tempToTarget.length();
+    const inFront = this.tempToTarget.dot(this.tempCamDir) > 0.25;
+
+    this.tempVec3.project(this.camera);
+    const visible =
+      inFront &&
+      this.tempVec3.z >= -1 &&
+      this.tempVec3.z <= 1 &&
+      this.tempVec3.x >= -1.15 &&
+      this.tempVec3.x <= 1.15 &&
+      this.tempVec3.y >= -1.15 &&
+      this.tempVec3.y <= 1.15;
+
+    const x = (this.tempVec3.x * 0.5 + 0.5) * width;
+    const y = (-this.tempVec3.y * 0.5 + 0.5) * height;
+    const scale = clamp(24 / Math.max(4, dist), 0.35, 1.8);
+
+    return { x, y, visible, scale };
+  }
+
+  // ==========================================================================
+  // POP-UP PAPERCRAFT DIORAMA UNFOLDING
+  // ==========================================================================
+
+  private applyPopUpProgress(progress01: number): void {
+    if (!this.worldTrack) return;
+    const pieces: PopUpPiece[] = this.worldTrack.popUpPieces;
+    if (pieces.length === 0) {
+      this.popUpDone = progress01 >= 1;
+      return;
+    }
+
+    if (progress01 >= 0.999) {
+      for (let i = 0; i < pieces.length; i++) {
+        const p = pieces[i]!;
+        if (p.kind === 'rise') {
+          p.object.scale.y = p.targetScaleY;
+        } else {
+          p.object.rotation.x = p.targetRotX;
+        }
+      }
+      this.popUpDone = true;
+      return;
+    }
+
+    for (let i = 0; i < pieces.length; i++) {
+      const p = pieces[i]!;
+      const span = Math.max(0.18, 1 - p.delay01 * 0.72);
+      const localT = clamp((progress01 - p.delay01 * 0.72) / span, 0, 1);
+      const eased = localT <= 0 ? 0 : easeOutBack(localT);
+
+      if (p.kind === 'rise') {
+        p.object.scale.y = Math.max(0.001, p.targetScaleY * eased);
+      } else {
+        p.object.rotation.x = p.targetRotX - Math.PI * 0.5 * (1 - eased);
+      }
+    }
+  }
+
+  // ==========================================================================
+  // DYNAMIC ENTITY SYNCING (ZERO PER-FRAME ALLOCATIONS)
+  // ==========================================================================
+
+  private syncDynamicEntities(state: RaceRuntimeState, dt: number): void {
+    const t = this.elapsedSec;
+
+    // 1. Sync All 8 Racers
+    const activeRacerIds = new Set<string>();
+    for (const racer of state.racers) {
+      activeRacerIds.add(racer.id);
+      let rig = this.racerRigs.get(racer.id);
+      if (!rig || rig.vehicleId !== racer.vehicleId) {
+        if (rig) {
+          this.dynamicRoot.remove(rig.root);
+          rig.dispose();
+        }
+        rig = buildVehicleMesh(racer.vehicleId);
+        this.dynamicRoot.add(rig.root);
+        this.racerRigs.set(racer.id, rig);
+      }
+      rig.updateRig(racer, dt, t);
+    }
+    for (const [id, rig] of this.racerRigs) {
+      if (!activeRacerIds.has(id)) {
+        this.dynamicRoot.remove(rig.root);
+        rig.dispose();
+        this.racerRigs.delete(id);
+      }
+    }
+
+    // 2. Sync Optional PB Ghost Vehicle
+    const player = state.racers[state.playerIndex] ?? state.racers[0];
+    if (state.ghostEnabled && state.ghostFrame && player) {
+      if (!this.ghostRig || this.ghostVehicleId !== player.vehicleId) {
+        if (this.ghostRig) {
+          this.dynamicRoot.remove(this.ghostRig.root);
+          this.ghostRig.dispose();
+        }
+        this.ghostRig = createGhostVehicleMesh(player.vehicleId);
+        this.ghostVehicleId = player.vehicleId;
+        this.dynamicRoot.add(this.ghostRig.root);
+      }
+      this.ghostRig.root.visible = true;
+      const gf = state.ghostFrame;
+      this.ghostSimState.vehicleId = player.vehicleId;
+      this.ghostSimState.pos = gf.pos;
+      this.ghostSimState.yaw = gf.yaw;
+      this.ghostSimState.pitch = gf.pitch;
+      this.ghostSimState.roll = gf.roll;
+      this.ghostSimState.splineS = gf.splineS;
+      this.ghostSimState.fireTier = gf.fireTier;
+      this.ghostSimState.nitroMode = gf.nitroMode;
+      this.ghostSimState.drifting = gf.drifting;
+      this.ghostRig.updateRig(this.ghostSimState, dt, t);
+    } else if (this.ghostRig) {
+      this.ghostRig.root.visible = false;
+    }
+
+    // 3. Sync Floating Paket COD Item Boxes
+    for (let i = 0; i < state.itemBoxes.length; i++) {
+      const box = state.itemBoxes[i]!;
+      let mesh = this.itemBoxMeshes.get(box.id);
+      if (!mesh) {
+        mesh = createItemBoxMesh();
+        this.dynamicRoot.add(mesh);
+        this.itemBoxMeshes.set(box.id, mesh);
+      }
+      mesh.visible = box.active;
+      if (box.active) {
+        mesh.position.set(
+          box.pos.x,
+          box.pos.y + 1.1 + Math.sin(t * 3.1 + i * 0.7) * 0.24,
+          box.pos.z,
+        );
+        const cube = mesh.getObjectByName('spinCube');
+        if (cube) {
+          cube.rotation.y = t * 1.9 + i * 0.6;
+        }
+      }
+    }
+
+    // 4. Sync Floating ⭐ Tokens
+    for (let i = 0; i < state.tokens.length; i++) {
+      const tok = state.tokens[i]!;
+      let mesh = this.tokenMeshes.get(tok.id);
+      if (!mesh) {
+        mesh = createTokenMesh();
+        this.dynamicRoot.add(mesh);
+        this.tokenMeshes.set(tok.id, mesh);
+      }
+      mesh.visible = tok.active;
+      if (tok.active) {
+        mesh.position.set(
+          tok.pos.x,
+          tok.pos.y + 0.95 + Math.sin(t * 4.0 + i * 0.55) * 0.18,
+          tok.pos.z,
+        );
+        mesh.rotation.y = t * 3.2 + i * 0.5;
+      }
+    }
+
+    // 5. Sync Street Destructibles
+    for (let i = 0; i < state.destructibles.length; i++) {
+      const d = state.destructibles[i]!;
+      let mesh = this.destructibleMeshes.get(d.id);
+      if (!mesh) {
+        mesh = createDestructibleMesh(d.kind);
+        mesh.position.set(d.pos.x, d.pos.y, d.pos.z);
+        mesh.rotation.y = d.yaw;
+        this.dynamicRoot.add(mesh);
+        this.destructibleMeshes.set(d.id, mesh);
+      }
+      mesh.visible = d.intact;
+    }
+
+    // 6. Sync Flying Active Debris
+    const activeDebrisIds = new Set<string>();
+    for (let i = 0; i < state.debris.length; i++) {
+      const deb = state.debris[i]!;
+      activeDebrisIds.add(deb.id);
+      let mesh = this.debrisMeshes.get(deb.id);
+      if (!mesh) {
+        mesh = createDebrisMesh(deb.kind, deb.color);
+        this.dynamicRoot.add(mesh);
+        this.debrisMeshes.set(deb.id, mesh);
+      }
+      mesh.position.set(deb.pos.x, deb.pos.y, deb.pos.z);
+      mesh.rotation.set(deb.rot.x, deb.rot.y, deb.rot.z);
+      const remain01 = clamp(1 - deb.lifeMs / Math.max(1, deb.maxLifeMs), 0, 1);
+      mesh.scale.setScalar(remain01 < 0.25 ? remain01 * 4 : 1);
+    }
+    for (const [id, mesh] of this.debrisMeshes) {
+      if (!activeDebrisIds.has(id)) {
+        this.dynamicRoot.remove(mesh);
+        this.debrisMeshes.delete(id);
+      }
+    }
+
+    // 7. Sync Road Hazards (animated blinking angkot, waving Pak Ogah, pothole "!", puddles!)
+    for (let i = 0; i < state.hazards.length; i++) {
+      const haz = state.hazards[i]!;
+      let mesh = this.hazardMeshes.get(haz.id);
+      if (!mesh) {
+        mesh = createHazardMesh(haz.kind, haz.width, haz.length);
+        mesh.position.set(haz.pos.x, haz.pos.y, haz.pos.z);
+        mesh.rotation.y = haz.yaw;
+        this.dynamicRoot.add(mesh);
+        this.hazardMeshes.set(haz.id, mesh);
+      }
+      if (haz.kind === 'pothole') {
+        const warn = mesh.getObjectByName('bobWarn');
+        if (warn) {
+          warn.position.y = 1.55 + Math.sin(t * 5.2 + i) * 0.16;
+          warn.lookAt(this.camera.position);
+        }
+      } else if (haz.kind === 'angkot-ngetem') {
+        const blink = mesh.getObjectByName('hazardBlinkers');
+        if (blink) blink.visible = Math.sin(t * 14) > 0;
+      } else if (haz.kind === 'pak-ogah') {
+        const flag = mesh.getObjectByName('waveFlag');
+        if (flag) flag.rotation.z = Math.sin(t * 7.5 + i) * 0.42;
+      } else if (haz.kind === 'flood-puddle') {
+        const rip = mesh.getObjectByName('puddleRipple');
+        if (rip) {
+          const cycle = (t * 0.85 + i * 0.37) % 1;
+          const bx = (rip.userData.baseScaleX as number) || 2;
+          const bz = (rip.userData.baseScaleZ as number) || 3;
+          rip.scale.set(bx * (0.25 + cycle * 0.85), bz * (0.25 + cycle * 0.85), 1);
+          const rMat = (rip as THREE.Mesh).material as THREE.MeshBasicMaterial;
+          rMat.opacity = (1 - cycle) * 0.62;
+        }
+      }
+    }
+
+    // 8. Sync Battle Projectiles (Gas Melon, Tahu Bulat, Emak Curse rocket!)
+    const activeProjIds = new Set<string>();
+    for (let i = 0; i < state.projectiles.length; i++) {
+      const proj = state.projectiles[i]!;
+      activeProjIds.add(proj.id);
+      let mesh = this.projectileMeshes.get(proj.id);
+      if (!mesh) {
+        mesh = createProjectileMesh(proj.itemId, proj.juiced);
+        this.dynamicRoot.add(mesh);
+        this.projectileMeshes.set(proj.id, mesh);
+      }
+      mesh.position.set(proj.pos.x, proj.pos.y + 0.6, proj.pos.z);
+      mesh.rotation.y = proj.yaw;
+      if (proj.itemId === 'gas-melon') {
+        mesh.rotation.z = t * 14;
+        const tail = mesh.getObjectByName('rocketTail');
+        if (tail) tail.scale.z = 0.85 + Math.sin(t * 48) * 0.25;
+      } else if (proj.itemId === 'tahu-bulat-shot') {
+        mesh.rotation.x = t * 11;
+      } else {
+        const ring = mesh.getObjectByName('spinRing');
+        if (ring) ring.rotation.z = t * 9;
+      }
+    }
+    for (const [id, mesh] of this.projectileMeshes) {
+      if (!activeProjIds.has(id)) {
+        this.dynamicRoot.remove(mesh);
+        this.projectileMeshes.delete(id);
+      }
+    }
+
+    // 9. Sync Road Traps (Juru Parkir Gaib & Oil Slick)
+    const activeTrapIds = new Set<string>();
+    for (let i = 0; i < state.traps.length; i++) {
+      const trap = state.traps[i]!;
+      if (trap.triggered) continue;
+      activeTrapIds.add(trap.id);
+      let mesh = this.trapMeshes.get(trap.id);
+      if (!mesh) {
+        mesh = createTrapMesh(trap.kind, trap.radius);
+        this.dynamicRoot.add(mesh);
+        this.trapMeshes.set(trap.id, mesh);
+      }
+      mesh.position.set(trap.pos.x, trap.pos.y, trap.pos.z);
+      if (trap.kind === 'jukir-gaib') {
+        const avatar = mesh.getObjectByName('jukirFloat');
+        if (avatar) {
+          avatar.position.y = 0.88 + Math.sin(t * 6.5 + i) * 0.14;
+          avatar.rotation.y = t * 3.2;
+        }
+        const ring = mesh.getObjectByName('trapRing');
+        if (ring) {
+          const p = 0.92 + Math.sin(t * 10) * 0.12;
+          ring.scale.setScalar(p);
+        }
+      }
+    }
+    for (const [id, mesh] of this.trapMeshes) {
+      if (!activeTrapIds.has(id)) {
+        this.dynamicRoot.remove(mesh);
+        this.trapMeshes.delete(id);
+      }
+    }
+
+    // 10. Sync Moving NPC Traffic (TransJakarta, Suroboyo Bus, Angkot, Ojol)
+    const activeNpcIds = new Set<string>();
+    for (let i = 0; i < state.npcTraffic.length; i++) {
+      const npc = state.npcTraffic[i]!;
+      activeNpcIds.add(npc.id);
+      let mesh = this.npcMeshes.get(npc.id);
+      if (!mesh) {
+        mesh = createNpcVehicleMesh(npc.kind, npc.color);
+        this.dynamicRoot.add(mesh);
+        this.npcMeshes.set(npc.id, mesh);
+      }
+      mesh.position.set(npc.pos.x, npc.pos.y, npc.pos.z);
+      mesh.rotation.y = npc.yaw;
+      const wheels = mesh.userData.wheels as THREE.Object3D[] | undefined;
+      if (wheels) {
+        const spin = npc.speedMs * dt * 2.2;
+        for (const w of wheels) w.rotation.x += spin;
+      }
+    }
+    for (const [id, mesh] of this.npcMeshes) {
+      if (!activeNpcIds.has(id)) {
+        this.dynamicRoot.remove(mesh);
+        this.npcMeshes.delete(id);
+      }
+    }
+  }
+
+  private clearDynamicEntities(): void {
+    for (const rig of this.racerRigs.values()) {
+      this.dynamicRoot.remove(rig.root);
+      rig.dispose();
+    }
+    this.racerRigs.clear();
+
+    if (this.ghostRig) {
+      this.dynamicRoot.remove(this.ghostRig.root);
+      this.ghostRig.dispose();
+      this.ghostRig = null;
+      this.ghostVehicleId = null;
+    }
+
+    const clearMap = (map: Map<string, THREE.Object3D>) => {
+      for (const obj of map.values()) this.dynamicRoot.remove(obj);
+      map.clear();
+    };
+    clearMap(this.itemBoxMeshes);
+    clearMap(this.tokenMeshes);
+    clearMap(this.destructibleMeshes);
+    clearMap(this.debrisMeshes);
+    clearMap(this.hazardMeshes);
+    clearMap(this.projectileMeshes);
+    clearMap(this.trapMeshes);
+    clearMap(this.npcMeshes);
+  }
+
+  // ==========================================================================
+  // MASTER RENDER FRAME
+  // ==========================================================================
+
+  public render(state: RaceRuntimeState, dt: number): void {
+    const safeDt = clamp(dt, 0.001, 0.1);
+    const isRunning = !state.paused && dt > 0;
+    if (isRunning) {
+      this.elapsedSec += safeDt;
+      this.updateAdaptiveResolution(safeDt);
+    }
+
+    // Keep weather in sync if changed mid-race
+    if (state.weatherId !== this.currentWeather) {
+      this.setWeather(state.weatherId);
+    }
+
+    // 1. Pop-Up Papercraft Hinge Unfolding during countdown intro!
+    if (this.popUpDone && state.introProgress01 < 0.95) {
+      this.popUpDone = false;
+    }
+    if (!this.popUpDone) {
+      this.applyPopUpProgress(state.introProgress01);
+    }
+
+    const animDt = isRunning ? safeDt : 0;
+
+    // 2. Sync all vehicles, items, props, hazards, projectiles, traps, NPCs
+    this.syncDynamicEntities(state, animDt);
+
+    // 3. Update Dynamic Camera Rig
+    const camFx = this.cameraRig.update(state, animDt, this.elapsedSec);
+
+    // 4. Center sky dome & shadow frustum smoothly around player
+    const player = state.racers[state.playerIndex] ?? state.racers[0];
+    if (player) {
+      this.playerVec.set(player.pos.x, player.pos.y, player.pos.z);
+
+      // Snap directional shadow target to 2m world grid so shadows never shimmer!
+      const snapX = Math.round(player.pos.x * 0.5) * 2;
+      const snapZ = Math.round(player.pos.z * 0.5) * 2;
+      this.sunLight.target.position.set(snapX, player.pos.y, snapZ);
+      this.sunLight.position.set(snapX + 68, player.pos.y + 98, snapZ + 48);
+
+      // Update world track animations (MRT train, fountains, Semanggi RGB, Tabebuya, flags)
+      if (this.worldTrack) {
+        this.worldTrack.update(
+          animDt,
+          this.elapsedSec,
+          player.splineS,
+          this.playerVec,
+          state.weatherId,
+        );
+      }
+    }
+
+    this.skyMesh.position.set(this.camera.position.x, -40, this.camera.position.z);
+
+    // 5. Update Particle System (drift sparks, nitro trails, BHOOM!, rain, Tabebuya petals)
+    this.particles.update(
+      state,
+      this.camera.position,
+      animDt,
+      this.elapsedSec,
+    );
+
+    // 6. Compute BrumPostShader Uniforms & Render Frame!
+    const shockwaveAmt = player && player.nitroMode === 'shockwave' ? 1.0 : 0.0;
+    const emakCurseAmt =
+      player && player.emakCurseTimerMs > 0
+        ? clamp(player.emakCurseTimerMs / 450, 0.25, 1.0)
+        : 0.0;
+    const heatShimmerAmt =
+      state.weatherId === 'heat42' && !(player && player.inTunnel)
+        ? 0.48 + (player ? clamp(player.heatLevel, 0, 1) * 0.52 : 0)
+        : 0.0;
+
+    // On lower adaptive tiers, bypass FBO blit when no dynamic post FX are active for peak 60 FPS!
+    const allowDirectBypass = this.activeTier === '360p' || this.activeTier === '540p';
+    const grainStrength = allowDirectBypass ? 0 : 0.018;
+
+    this.postShader.render(
+      this.renderer,
+      this.scene,
+      this.camera,
+      {
+        speedBlur: camFx.speedBlur,
+        shockwave: shockwaveAmt,
+        emakCurse: emakCurseAmt,
+        heatShimmer: heatShimmerAmt,
+        tiltShift: camFx.tiltShift,
+        grainStrength,
+        time: this.elapsedSec,
+      },
+      allowDirectBypass,
+    );
+  }
+
+  public resize(width: number, height: number): void {
+    this.cssWidth = Math.max(1, Math.floor(width));
+    this.cssHeight = Math.max(1, Math.floor(height));
+    this.camera.aspect = this.cssWidth / Math.max(1, this.cssHeight);
+    this.camera.updateProjectionMatrix();
+    this.applyResolution();
+  }
+
+  public dispose(): void {
+    this.clearDynamicEntities();
+    if (this.worldTrack) {
+      this.scene.remove(this.worldTrack.root);
+      this.worldTrack.dispose();
+      this.worldTrack = null;
+    }
+    if (this.skyTex) {
+      this.skyTex.dispose();
+      this.skyTex = null;
+    }
+    this.skyMesh.geometry.dispose();
+    this.skyMat.dispose();
+    this.particles.dispose();
+    this.postShader.dispose();
+    this.renderer.dispose();
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@brum/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@brum/shared": "*",
+    "hono": "^4.7.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250310.0",
+    "typescript": "^5.8.2"
+  }
+}

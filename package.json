@@ -1,0 +1,15 @@
+{
+  "name": "brum",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@brum/web",
+    "build": "npm run build --workspace=@brum/shared && npm run build --workspace=@brum/web",
+    "typecheck": "npm run typecheck --workspace=@brum/shared && npm run typecheck --workspace=@brum/web && npm run typecheck --workspace=@brum/worker",
+    "dev:worker": "npm run dev --workspace=@brum/worker"
+  }
+}

@@ -1,0 +1,546 @@
+import {
+  getVehicle,
+  type CircuitDef,
+  type TrackSpline,
+  type VehicleId,
+  type VehicleInput,
+  type VehicleSimState,
+} from '@brum/shared';
+import type {
+  ActiveHazard,
+  ActiveItemBox,
+  ActiveNpcVehicle,
+  ActiveTrap,
+  RivalToast,
+} from '../contracts';
+
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+function wrapAngle(a: number): number {
+  let r = a % (Math.PI * 2);
+  if (r > Math.PI) r -= Math.PI * 2;
+  if (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+interface AiPersonality {
+  preferredLane: number;
+  skillPace: number;
+  aggression: number;
+  driftSkill: number;
+  rampAffinity: number;
+  overtakeQuotes: readonly string[];
+}
+
+const AI_PERSONALITIES: Record<VehicleId, AiPersonality> = {
+  'bajaj-turbo': {
+    preferredLane: -2.6,
+    skillPace: 0.99,
+    aggression: 0.55,
+    driftSkill: 0.92,
+    rampAffinity: 0.72,
+    overtakeQuotes: [
+      'Kanan kosong, kiri gaspol bang!',
+      'Tiga roda bukan kaleng-kaleng!',
+      'Selap-selip gang sempit, minggir!',
+    ],
+  },
+  'angkot-lyn': {
+    preferredLane: 2.8,
+    skillPace: 0.96,
+    aggression: 0.65,
+    driftSkill: 0.85,
+    rampAffinity: 0.65,
+    overtakeQuotes: [
+      'Minggir rek, panas iki!',
+      'Gak bahaya ta nyalip mepet ngono?!',
+      'Kiri bos! Ongkos pas ya!',
+    ],
+  },
+  'ojol-gacor': {
+    preferredLane: -1.2,
+    skillPace: 1.01,
+    aggression: 0.5,
+    driftSkill: 0.84,
+    rampAffinity: 0.92,
+    overtakeQuotes: [
+      'Sesuai titik ya kak, saya duluan!',
+      'Rating 5.00 nggak boleh telat!',
+      'Orderan prioritas, permisi bang!',
+    ],
+  },
+  'matic-emak': {
+    preferredLane: 1.4,
+    skillPace: 0.97,
+    aggression: 0.78,
+    driftSkill: 0.88,
+    rampAffinity: 0.6,
+    overtakeQuotes: [
+      'Sein kiri belok kanan, minggir!',
+      'Ibu mau ke pasar, jangan halangin!',
+      'Hati-hati ya dek, sein ibu nyala terus!',
+    ],
+  },
+  'tahu-bulat': {
+    preferredLane: 3.4,
+    skillPace: 0.95,
+    aggression: 0.6,
+    driftSkill: 0.74,
+    rampAffinity: 0.7,
+    overtakeQuotes: [
+      'Tahu bulat digoreng dadakan, awas panas!',
+      'Lima ratusan anget, minggir dulu!',
+      'Wajan masih ngebul nih bos!',
+    ],
+  },
+  'lcgc-scbd': {
+    preferredLane: -0.6,
+    skillPace: 1.02,
+    aggression: 0.52,
+    driftSkill: 0.86,
+    rampAffinity: 0.82,
+    overtakeQuotes: [
+      'Permisi bos, meeting jam 9!',
+      'Lanyard gue ketinggalan di belakang!',
+      'OTW Pacific Place, kopi belum habis!',
+    ],
+  },
+  'pajeroner-strobo': {
+    preferredLane: -4.6,
+    skillPace: 1.03,
+    aggression: 0.92,
+    driftSkill: 0.78,
+    rampAffinity: 0.78,
+    overtakeQuotes: [
+      'Tot-tot wuk-wuk! Buka jalur kanan!',
+      'Minggir! Mau lewat jalur Busway!',
+      'B 1 BOS lewat, jangan mepet!',
+    ],
+  },
+  'sound-horeg': {
+    preferredLane: 0.0,
+    skillPace: 0.98,
+    aggression: 0.88,
+    driftSkill: 0.72,
+    rampAffinity: 0.75,
+    overtakeQuotes: [
+      'Kaca pecah bukan tanggung jawab kami!',
+      'Bass 100.000 Watt Jawa Timur lewat rek!',
+      'Minggir rek, subwoofer lagi check sound!',
+    ],
+  },
+};
+
+interface AiSlotRuntime {
+  id: string;
+  personality: AiPersonality;
+  laneNoisePhase: number;
+  targetLane: number;
+  retargetTimerMs: number;
+  itemDecisionCooldownMs: number;
+  nitroCooldownMs: number;
+  spinCooldownMs: number;
+  wasAheadOfPlayer: boolean;
+  quoteCursor: number;
+  seq: number;
+}
+
+export interface AiStepContext {
+  circuit: CircuitDef;
+  spline: TrackSpline;
+  raceTimeMs: number;
+  racers: VehicleSimState[];
+  player: VehicleSimState;
+  itemBoxes: ActiveItemBox[];
+  hazards: ActiveHazard[];
+  traps: ActiveTrap[];
+  npcTraffic: ActiveNpcVehicle[];
+  onEmitToast: (toast: Omit<RivalToast, 'id' | 'createdAtMs'>) => void;
+}
+
+/**
+ * Manages the 7 distinct Indonesian AI rival drivers with CTR corner drifting,
+ * ramp/boost-pad aiming, hazard avoidance, tactical item usage, fair rubber-banding,
+ * and hilarious Indonesian overtake toasts.
+ */
+export class AiRacerManager {
+  private slots = new Map<string, AiSlotRuntime>();
+  private globalToastCooldownMs = 0;
+
+  public reset(racers: VehicleSimState[], player: VehicleSimState): void {
+    this.slots.clear();
+    this.globalToastCooldownMs = 4500; // Wait a few seconds after GO before first toast
+
+    for (const r of racers) {
+      if (r.isPlayer) continue;
+      const base = AI_PERSONALITIES[r.vehicleId];
+      // Spread skill across slots so there is a genuine lead pack, mid-pack, and rear pack
+      const slotSkillJitter = ((r.slot % 5) - 2) * 0.022;
+      const personality: AiPersonality = {
+        ...base,
+        skillPace: clamp(base.skillPace + slotSkillJitter, 0.91, 1.05),
+      };
+      this.slots.set(r.id, {
+        id: r.id,
+        personality,
+        laneNoisePhase: r.slot * 1.73,
+        targetLane: personality.preferredLane,
+        retargetTimerMs: 0,
+        itemDecisionCooldownMs: 1200 + r.slot * 300,
+        nitroCooldownMs: 2500 + r.slot * 400,
+        spinCooldownMs: 2000,
+        wasAheadOfPlayer: r.lapProgress > player.lapProgress,
+        quoteCursor: r.slot % base.overtakeQuotes.length,
+        seq: 0,
+      });
+    }
+  }
+
+  public computeInput(
+    racer: VehicleSimState,
+    ctx: AiStepContext,
+    dt: number,
+  ): VehicleInput {
+    const dtMs = dt * 1000;
+    const rt = this.slots.get(racer.id);
+    if (!rt) {
+      return this.emptyInput(0);
+    }
+
+    rt.seq += 1;
+    rt.retargetTimerMs = Math.max(0, rt.retargetTimerMs - dtMs);
+    rt.itemDecisionCooldownMs = Math.max(0, rt.itemDecisionCooldownMs - dtMs);
+    rt.nitroCooldownMs = Math.max(0, rt.nitroCooldownMs - dtMs);
+    rt.spinCooldownMs = Math.max(0, rt.spinCooldownMs - dtMs);
+
+    // Check overtake toast against player (only once per tick cycle via global cooldown)
+    if (racer.slot === 0 || this.globalToastCooldownMs > 0) {
+      // decrement gently scaled per AI count so it ticks roughly once per dtMs
+      this.globalToastCooldownMs = Math.max(0, this.globalToastCooldownMs - dtMs / Math.max(1, this.slots.size));
+    }
+
+    const isAheadNow = racer.lapProgress > ctx.player.lapProgress;
+    if (
+      !racer.finished &&
+      !ctx.player.finished &&
+      ctx.raceTimeMs > 4000 &&
+      isAheadNow &&
+      !rt.wasAheadOfPlayer
+    ) {
+      const distSq =
+        (racer.pos.x - ctx.player.pos.x) ** 2 + (racer.pos.z - ctx.player.pos.z) ** 2;
+      if (distSq < 26 * 26 && this.globalToastCooldownMs <= 0) {
+        const def = getVehicle(racer.vehicleId);
+        const quotes = rt.personality.overtakeQuotes;
+        const quote = quotes[rt.quoteCursor % quotes.length] ?? def.bumperQuote;
+        rt.quoteCursor += 1;
+        ctx.onEmitToast({
+          driverName: def.driverName,
+          portraitIndex: def.portraitIndex,
+          quote,
+          durationMs: 3200,
+        });
+        this.globalToastCooldownMs = 8500;
+      }
+    }
+    rt.wasAheadOfPlayer = isAheadNow;
+
+    const { circuit, spline } = ctx;
+    const smpNow = spline.sample(racer.splineS);
+    const maxSafeLane = Math.max(3.0, smpNow.halfWidth - 2.1);
+
+    // ------------------------------------------------------------------
+    // 1. TARGET LANE SELECTION (boost pads, ramps, item boxes, dodging)
+    // ------------------------------------------------------------------
+    if (rt.retargetTimerMs <= 0) {
+      rt.retargetTimerMs = 280;
+      const wander = Math.sin(ctx.raceTimeMs * 0.00055 + rt.laneNoisePhase) * 2.4;
+      let desired = clamp(rt.personality.preferredLane + wander, -maxSafeLane, maxSafeLane);
+
+      // Aim for upcoming Boost Pad within 12..58m
+      let foundFeature = false;
+      for (const pad of circuit.boostPads) {
+        const ds = spline.deltaS(racer.splineS, pad.s);
+        if (ds > 8 && ds < 56 && Math.abs(pad.x - racer.lateralX) < 7.5) {
+          desired = pad.x;
+          foundFeature = true;
+          break;
+        }
+      }
+
+      // Aim for upcoming Ramp (kicker/barrel/mega) based on rampAffinity
+      if (!foundFeature && rt.personality.rampAffinity > 0.65) {
+        for (const ramp of circuit.ramps) {
+          const ds = spline.deltaS(racer.splineS, ramp.s);
+          if (ds > 10 && ds < 62 && Math.abs(ramp.x - racer.lateralX) < 7.0) {
+            desired = ramp.x;
+            foundFeature = true;
+            break;
+          }
+        }
+      }
+
+      // Aim for active Item Box when empty-handed
+      if (!foundFeature && racer.heldItem === null) {
+        for (const box of ctx.itemBoxes) {
+          if (!box.active) continue;
+          const ds = spline.deltaS(racer.splineS, box.splineS);
+          if (ds > 8 && ds < 48 && Math.abs(box.lateralX - racer.lateralX) < 5.5) {
+            desired = box.lateralX;
+            break;
+          }
+        }
+      }
+
+      // Dodge nearby ground Hazards & Traps
+      for (const haz of ctx.hazards) {
+        if (haz.kind === 'polisi-tidur') continue; // Hop over instead of swerving!
+        const ds = spline.deltaS(racer.splineS, haz.splineS);
+        if (ds > 3 && ds < 34 && Math.abs(desired - haz.lateralX) < haz.width * 0.5 + 1.8) {
+          const dodgeDir = haz.lateralX >= 0 ? -1 : 1;
+          desired = clamp(haz.lateralX + dodgeDir * (haz.width * 0.5 + 3.2), -maxSafeLane, maxSafeLane);
+        }
+      }
+      for (const trap of ctx.traps) {
+        if (trap.triggered) continue;
+        const ds = spline.deltaS(racer.splineS, trap.splineS);
+        if (ds > 2 && ds < 30 && Math.abs(desired - trap.lateralX) < trap.radius + 1.8) {
+          const dodgeDir = trap.lateralX >= 0 ? -1 : 1;
+          desired = clamp(trap.lateralX + dodgeDir * (trap.radius + 3.0), -maxSafeLane, maxSafeLane);
+        }
+      }
+
+      // Dodge slow NPC traffic buses/angkots ahead
+      for (const npc of ctx.npcTraffic) {
+        const ds = spline.deltaS(racer.splineS, npc.splineS);
+        if (ds > 4 && ds < 36 && Math.abs(desired - npc.lateralX) < 3.4) {
+          const dodgeDir = npc.lateralX >= 0 ? -1 : 1;
+          desired = clamp(npc.lateralX + dodgeDir * 4.5, -maxSafeLane, maxSafeLane);
+        }
+      }
+
+      rt.targetLane = clamp(desired, -maxSafeLane, maxSafeLane);
+    }
+
+    // ------------------------------------------------------------------
+    // 2. LOOKAHEAD STEERING & CTR CORNER DRIFTING
+    // ------------------------------------------------------------------
+    const lookaheadM = clamp(18 + racer.speedMs * 0.44, 20, 44);
+    const targetWorld = spline.worldPos(
+      spline.wrapS(racer.splineS + lookaheadM),
+      rt.targetLane,
+      0,
+    );
+    const dx = targetWorld.x - racer.pos.x;
+    const dz = targetWorld.z - racer.pos.z;
+    const desiredYaw = Math.atan2(dx, dz);
+    const yawErr = wrapAngle(desiredYaw - racer.yaw);
+
+    // Remember: positive steer turns RIGHT (decreases yaw), negative steer turns LEFT (increases yaw)
+    let steer = clamp(-yawErr * 2.15, -1, 1);
+    // Account for Emak Curse so AI genuinely gets confused slightly (don't cheat-cancel it!)
+    if (racer.emakCurseTimerMs > 0 && racer.vehicleId !== 'matic-emak') {
+      steer = clamp(steer * 0.65, -1, 1);
+    }
+
+    // Detect upcoming corner curvature for CTR drifting!
+    const smpMid = spline.sample(racer.splineS + 18);
+    const smpFar = spline.sample(racer.splineS + 46);
+    const cornerTurn = wrapAngle(smpFar.yaw - smpMid.yaw);
+    const sharpCorner = Math.abs(cornerTurn) > 0.24 && racer.speedMs > 28 && racer.grounded;
+
+    let hopHeld = false;
+    let hopJustPressed = false;
+    let driftBoostJustPressed = false;
+
+    // Hop over polisi-tidur!
+    for (const haz of ctx.hazards) {
+      if (haz.kind !== 'polisi-tidur') continue;
+      const ds = spline.deltaS(racer.splineS, haz.splineS);
+      if (ds > 2 && ds < 9 && racer.grounded && !racer.drifting) {
+        hopJustPressed = true;
+        break;
+      }
+    }
+
+    if (racer.drifting) {
+      // Keep holding drift through corner & boost at Stage 2/3!
+      const stillInCorner = Math.abs(cornerTurn) > 0.14 || Math.abs(yawErr) > 0.12;
+      hopHeld = stillInCorner;
+      const wantStage = rt.personality.driftSkill > 0.85 ? 3 : 2;
+      if (racer.driftStage >= wantStage) {
+        driftBoostJustPressed = true;
+      }
+    } else if (sharpCorner && Math.abs(steer) > 0.28) {
+      hopHeld = true;
+      if (Math.abs(cornerTurn) > 0.34) {
+        hopJustPressed = true;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // 3. FAIR ARCADE RUBBER-BANDING & THROTTLE / NITRO / 360
+    // ------------------------------------------------------------------
+    const gapToPlayerM = racer.lapProgress - ctx.player.lapProgress;
+    let throttle = 0.96 * rt.personality.skillPace;
+
+    if (!racer.finished && !ctx.player.finished) {
+      if (gapToPlayerM < -65) {
+        // Behind player: gentle catch-up boost so pack stays exciting
+        const catchup = clamp((-gapToPlayerM - 65) / 140, 0, 1);
+        throttle = clamp(throttle + 0.08 + catchup * 0.12, 0.85, 1.0);
+      } else if (gapToPlayerM > 75) {
+        // Way ahead of player: ease off slightly so player can catch up with Blue Fire!
+        const ease = clamp((gapToPlayerM - 75) / 150, 0, 1);
+        throttle = clamp(throttle - 0.06 - ease * 0.11, 0.78, 0.96);
+      }
+    } else if (racer.finished) {
+      // Gentle cruise after finishing
+      throttle = 0.55;
+    }
+
+    // Nitro usage on straights or when catching up
+    let nitroJustPressed = false;
+    let nitroHeld = racer.nitroMode !== 'none';
+    const onStraight = Math.abs(cornerTurn) < 0.16 && racer.grounded && !racer.drifting;
+
+    if (
+      !racer.finished &&
+      onStraight &&
+      rt.nitroCooldownMs <= 0 &&
+      racer.nitro >= 42 &&
+      racer.nitroMode === 'none' &&
+      gapToPlayerM < 55
+    ) {
+      nitroJustPressed = true;
+      nitroHeld = true;
+      rt.nitroCooldownMs = 3400;
+    } else if (racer.perfectWindowActive && rt.personality.skillPace >= 0.98) {
+      nitroJustPressed = true;
+      nitroHeld = true;
+    }
+
+    // Tactical 360 Spin if an aggressive rival is right beside another car
+    let spin360JustPressed = false;
+    if (
+      !racer.finished &&
+      rt.spinCooldownMs <= 0 &&
+      rt.personality.aggression > 0.72 &&
+      racer.grounded &&
+      racer.speedMs > 26
+    ) {
+      for (const other of ctx.racers) {
+        if (other.id === racer.id) continue;
+        const dSq =
+          (other.pos.x - racer.pos.x) ** 2 + (other.pos.z - racer.pos.z) ** 2;
+        if (dSq < 3.4 * 3.4) {
+          spin360JustPressed = true;
+          rt.spinCooldownMs = 7500;
+          break;
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // 4. TACTICAL ITEM USAGE
+    // ------------------------------------------------------------------
+    let itemJustPressed = false;
+    let itemBackward = false;
+
+    if (!racer.finished && racer.heldItem && rt.itemDecisionCooldownMs <= 0) {
+      const item = racer.heldItem;
+      if (item === 'kopi-nitro') {
+        if (onStraight) {
+          itemJustPressed = true;
+          rt.itemDecisionCooldownMs = 1800;
+        }
+      } else if (item === 'strobo-shield') {
+        // Use defensively in traffic or when close to rivals
+        itemJustPressed = true;
+        rt.itemDecisionCooldownMs = 2000;
+      } else if (item === 'emak-curse') {
+        if (racer.rank > 1) {
+          itemJustPressed = true;
+          rt.itemDecisionCooldownMs = 2500;
+        }
+      } else if (item === 'telolet-basuri') {
+        for (const other of ctx.racers) {
+          if (other.id === racer.id) continue;
+          const dSq =
+            (other.pos.x - racer.pos.x) ** 2 + (other.pos.z - racer.pos.z) ** 2;
+          if (dSq < 14 * 14) {
+            itemJustPressed = true;
+            rt.itemDecisionCooldownMs = 2200;
+            break;
+          }
+        }
+      } else if (item === 'jukir-gaib') {
+        // Drop behind when someone is chasing within 28m
+        for (const other of ctx.racers) {
+          if (other.id === racer.id) continue;
+          const ds = spline.deltaS(other.splineS, racer.splineS);
+          if (ds > 3 && ds < 28) {
+            itemJustPressed = true;
+            itemBackward = true;
+            rt.itemDecisionCooldownMs = 2400;
+            break;
+          }
+        }
+      } else if (item === 'gas-melon' || item === 'tahu-bulat-shot') {
+        // Fire forward when a rival is 8..65m ahead
+        for (const other of ctx.racers) {
+          if (other.id === racer.id) continue;
+          const ds = spline.deltaS(racer.splineS, other.splineS);
+          if (ds > 8 && ds < 68 && Math.abs(other.lateralX - racer.lateralX) < 8) {
+            itemJustPressed = true;
+            rt.itemDecisionCooldownMs = 2000;
+            break;
+          }
+        }
+      }
+    }
+
+    // Auto-reset if stuck off-track or severely reversed
+    const resetJustPressed = racer.wrongWay && racer.speedMs < 5;
+
+    return {
+      throttle: clamp(throttle, 0, 1),
+      brake: Math.abs(yawErr) > 1.15 && racer.speedMs > 24 ? 0.35 : 0,
+      steer,
+      hopHeld,
+      hopJustPressed,
+      driftBoostJustPressed,
+      nitroHeld,
+      nitroJustPressed,
+      spin360JustPressed,
+      itemJustPressed,
+      itemBackward,
+      airPitch: !racer.grounded && racer.airborneTimeMs > 180 ? 0.8 : 0,
+      airRoll: 0,
+      resetJustPressed,
+      seq: rt.seq,
+    };
+  }
+
+  private emptyInput(seq: number): VehicleInput {
+    return {
+      throttle: 0,
+      brake: 0,
+      steer: 0,
+      hopHeld: false,
+      hopJustPressed: false,
+      driftBoostJustPressed: false,
+      nitroHeld: false,
+      nitroJustPressed: false,
+      spin360JustPressed: false,
+      itemJustPressed: false,
+      itemBackward: false,
+      airPitch: 0,
+      airRoll: 0,
+      resetJustPressed: false,
+      seq,
+    };
+  }
+}
