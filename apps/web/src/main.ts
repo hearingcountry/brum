@@ -253,8 +253,8 @@ class BrumApp {
       if (needsCircuitLoad) {
         this.menu.showLoading(
           35,
-          circuitId === 'jakarta-scbd'
-            ? 'Menuju Jakarta SCBD – Bundaran HI...'
+          circuitId === 'jakarta-hi' ? 'Menuju Bundaran HI...' : circuitId === 'jakarta-scbd'
+            ? 'Menuju Jakarta SCBD...'
             : 'Menuju Surabaya Jl. Tunjungan...',
         );
       }

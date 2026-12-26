@@ -3,6 +3,8 @@ import type { CircuitDef, TrackSpline } from '@brum/shared';
 import type { WorldTrackBuild } from '../../contracts';
 import { buildTrackRoadMesh, placeOnSpline } from './trackGeometry';
 import { createColonialFacadeTexture, createSkyscraperFacadeTexture, createSignTexture, isSharedTexture } from '../materials/paperMaterials';
+import hiCity from './hi-city';
+import { buildBundaranHIFountain } from './buildJakartaSCBD';
 import jakarta from './jkt-city';
 import surabaya from './sby-city';
 
@@ -43,7 +45,13 @@ class Batch {
 export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): WorldTrackBuild {
   const root = new THREE.Group();
   const j = circuit.cityId === 'jakarta';
-  const city = (j ? jakarta : surabaya) as unknown as City;
+  const hi = circuit.id === 'jakarta-hi';
+  const fountain = hi ? buildBundaranHIFountain('#45576c') : null;
+  if (fountain) {
+    fountain.group.position.set(11,0,-17);
+    root.add(fountain.group);
+  }
+  const city = (hi ? hiCity : j ? jakarta : surabaya) as unknown as City;
   root.add(buildTrackRoadMesh(circuit, spline).group);
   const solid = (color: string) => new THREE.MeshStandardMaterial({ color });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000,4000), solid(j ? '#718479' : '#aca390'));
@@ -63,13 +71,15 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     }
   }
   streets.add(root,solid('#565b5f'));
-  const walls = [new Batch(),new Batch(),new Batch(),new Batch()];
+  const walls = Array.from({length:6},()=>new Batch());
   const roofs = [new Batch(),new Batch()];
   const finishes = [
     createSkyscraperFacadeTexture('#39617A','#92ADBE',0.2,2),
     createSkyscraperFacadeTexture('#274F5A','#CDB794',0.18,4),
     createColonialFacadeTexture('#F3E3CD','#284937',2),
     createColonialFacadeTexture('#D7BA98','#50413C',3),
+    createSkyscraperFacadeTexture('#507989','#5d7483',0.05,11),
+    createSkyscraperFacadeTexture('#738997','#e5e0d4',0.07,13),
   ];
   // Sample a sparse spatial index once. Only detail frontages visible from the road.
   const cells = new Map<string, THREE.Vector2[]>();
@@ -128,6 +138,22 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
   const landmarks = /^(Pacific Place Mall|Equity Tower|Bursa Efek Jakarta|Gedung Artha Graha|Pacific Century Place|Tunjungan Hotel|Gedung Grahadi|Museum Surabaya|Balai Pemuda|Pasar Tunjungan|DoubleTree)/;
   city.buildings.forEach(([height,ring,name],id) => {
     // Attach a sign to an actual long facade facing the closest racing street.
+    const hotel = name === 'Hotel Indonesia Kempinski';
+    if (hotel) {
+      // South-facing canopy aligned with the south wing on the Sudirman approach.
+      const sign=createSignTexture('HOTEL INDONESIA','KEMPINSKI · JAKARTA',{
+        style:'heritage',bg:'#172b3c',fg:'#ffe1a4',width:1024,height:224});
+      const panel=new THREE.Mesh(new THREE.PlaneGeometry(32,7),new THREE.MeshBasicMaterial({map:sign}));
+      panel.position.set(-47,14,77.4);
+      const canopy=new THREE.Mesh(new THREE.BoxGeometry(36,0.65,8),solid('#ded3b9'));
+      canopy.position.set(-47,6.5,79);
+      root.add(panel,canopy);
+      for(let x=-63;x<=-31;x+=8){
+        const column=new THREE.Mesh(new THREE.CylinderGeometry(.32,.45,7,10),solid('#d7cabc'));
+        column.position.set(x,3,82);
+        root.add(column);
+      }
+    }
     if (landmarks.test(name)) {
       let best = Infinity;
       let face: { x:number; z:number; yaw:number; width:number } | undefined;
@@ -158,11 +184,30 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       }
     }
     const tower=height>=24 || j;
-    const wall=walls[(tower?0:2)+id%2]!;
+    const wall=walls[tower ? (id%4<2?id%2:4+id%2) : 2+id%2]!;
     roofs[tower?0:1]!.fill(ring,height);
     for(let i=0;i<ring.length;i++){
       const a=ring[i]!, b=ring[(i+1)%ring.length]!;
       frontage(a,b,height,id,tower);
+      if (hotel) {
+        // The original wing follows the mapped footprint, with continuous
+        // horizontal sunshades and shaded balcony bays on every floor.
+        const length=Math.hypot(a[0]-b[0],a[1]-b[1]);
+        fixture.rotation.y=Math.atan2(a[1]-b[1],b[0]-a[0]);
+        for(let floor=1;floor<=14;floor++){
+          fixture.position.set((a[0]+b[0])/2,height*floor/14,(a[1]+b[1])/2);
+          fixture.scale.set(length+0.35,0.62,1.9);
+          fixture.updateMatrix();
+          details.push([fixture.matrix.clone(),'#f5ead6']);
+        }
+        const bays=Math.max(1,Math.round(length/3.6));
+        for(let k=0;k<bays;k++){
+          fixture.position.set(a[0]+(b[0]-a[0])*k/bays,height/2,a[1]+(b[1]-a[1])*k/bays);
+          fixture.scale.set(0.24,height,1.2);
+          fixture.updateMatrix();
+          details.push([fixture.matrix.clone(),'#efe1cc']);
+        }
+      }
       const u=Math.hypot(a[0]-b[0],a[1]-b[1])/(tower?24:14);
       const v=height/(tower?42:10);
       wall.point(a,-0.5); wall.point(b,-0.5,u); wall.point(b,height,u,v);
@@ -197,12 +242,15 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
   for(let i=0;i<count*2;i++){
     const side = i%2 ? 1 : -1;
     const s = (i+.5)*spline.length/(2*count);
+    const center=spline.sample(s+10).pos;
+    const clearPlaza=hi && Math.hypot(center.x-11,center.z+17)<118;
     dummy.scale.setScalar(1);
     placeOnSpline(dummy,spline,s,side*9.15,3.2);
     dummy.updateMatrix(); poles.setMatrixAt(i,dummy.matrix);
     dummy.position.y+=3.2; dummy.updateMatrix(); lights.setMatrixAt(i,dummy.matrix);
     const size=0.85+0.36*Math.sin(i*17.3)**2;
     placeOnSpline(dummy,spline,s+10,side*9.8,2.13);
+    if(clearPlaza) dummy.scale.setScalar(0);
     dummy.updateMatrix(); trunks.setMatrixAt(i,dummy.matrix);
     const origin=dummy.position.clone();
     for(let k=0;k<5;k++){
@@ -211,6 +259,7 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       dummy.position.copy(origin).add(new THREE.Vector3(radius*Math.cos(angle),2.5+(k===4?1.35:0.38*Math.sin(angle)),radius*Math.sin(angle)));
       dummy.rotation.set(0.13,angle,0.17);
       dummy.scale.set(1.65*size,1.18*size,1.53*size);
+      if(clearPlaza) dummy.scale.setScalar(0);
       dummy.updateMatrix();
       foliage.setMatrixAt(i*5+k,dummy.matrix);
       foliage.setColorAt(i*5+k,new THREE.Color(!j && i%6===0 ? ['#cc7c97','#edacc0','#df8c99'][k%3]! : palette[(i+k)%5]!));
@@ -219,6 +268,58 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
   foliage.castShadow=true;
   foliage.receiveShadow=true;
   root.add(foliage,trunks,poles,lights);
+  // Trackside marshals, spectators and alternating safety panels at braking zones.
+  const crowd: [THREE.Matrix4,string][]=[];
+  const rail: [THREE.Matrix4,string][]=[];
+  function furniture(batch: typeof rail, s:number, lateral:number, height:number,
+      w:number,h:number,d:number,color:string){
+    dummy.scale.set(w,h,d);
+    placeOnSpline(dummy,spline,s,lateral,height);
+    dummy.updateMatrix();
+    batch.push([dummy.matrix.clone(),color]);
+  }
+  // One countdown per distinct turn, placed upstream on the outside verge.
+  let lastTurn=-180;
+  for(let s=0;s<spline.length;s+=8){
+    const entry=spline.sample(s), exit=spline.sample(s+36);
+    const dot=entry.tangent.x*exit.tangent.x+entry.tangent.z*exit.tangent.z;
+    if(dot>0.83 || s-lastTurn<135) continue;
+    lastTurn=s;
+    const outside=entry.right.x*exit.tangent.x+entry.right.z*exit.tangent.z>0?-1:1;
+    for(let k=0;k<18;k++){
+      const station=s-40+k*2.5;
+      furniture(rail,station,outside*7.85,.55,.38,1.1,2.49,k%6<3?'#b52c27':'#e6e4de');
+      furniture(rail,station,outside*7.85,1.17,.12,.08,2.51,'#394654');
+      for(let u=0;u<2;u++){
+        const at=station+u*1.14;
+        const lateral=outside*(9.65+.48*Math.sin(at));
+        const scale=.94+.1*Math.sin(4*at);
+        furniture(crowd,at,lateral,1.23*scale,.49,.75*scale,.48,
+          ['#e67722','#1c4960','#f5eed9','#98383b','#36434c'][(k+u)%5]!);
+        furniture(crowd,at,lateral,1.74*scale,.33,.39,.34,k%3?'#bb8057':'#8f573b');
+        furniture(rail,at,lateral,.54*scale,.27,.95*scale,.35,'#263043');
+      }
+    }
+    for(const distance of [100,50]){
+      const map=createSignTexture(String(distance),outside>0?'◀ ◀':'▶ ▶',{
+        style:'heritage',width:256,height:192,bg:'#ffda42',fg:'#111927'});
+      const marker=new THREE.Mesh(new THREE.PlaneGeometry(2.25,1.65),new THREE.MeshBasicMaterial({map}));
+      placeOnSpline(marker,spline,s+18-distance,outside*8.25,1.45,Math.PI);
+      root.add(marker);
+    }
+  }
+  for(const batch of [rail,crowd]){
+    if(!batch.length)continue;
+    const geo=batch===rail?new THREE.BoxGeometry():new THREE.SphereGeometry(.5,7,5);
+    const objects=new THREE.InstancedMesh(geo,solid('#ffffff'),batch.length);
+    batch.forEach(([matrix,color],i)=>{
+      objects.setMatrixAt(i,matrix);
+      objects.setColorAt(i,new THREE.Color(color));
+    });
+    objects.castShadow=true;
+    objects.receiveShadow=true;
+    root.add(objects);
+  }
   for(const sector of circuit.sectors){
     const s=sector.sStart+36;
     const sign=createSignTexture(sector.name.toUpperCase(),circuit.city.toUpperCase(),{style:'rppj-green',width:512,height:144});
@@ -229,6 +330,9 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     root.add(board,pole);
   }
   return {root,popUpPieces:[],update(_dt,_elapsed,_s,_pos,weather){
+    fountain?.anim.jets.forEach((jet,i)=>{
+      jet.scale.y=(jet.userData.baseScaleY ?? 1)*(0.8+0.27*Math.sin(_elapsed*3+i*0.6));
+    });
     lamp.emissiveIntensity=weather==='heat42'?0.22:1.6;
   },dispose(){
     root.traverse(obj=>{

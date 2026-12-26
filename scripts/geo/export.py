@@ -1,11 +1,26 @@
 from geo import G, city, j, LineString, Polygon, near, nx, p, pts, ways, json, lon, lat, east, north
 anchors=[(-4,128),(12,-189),(42,-263),(105,-303),(172,-224),(182,-39),(341,8),(373,51),(173,186),(123,376),(69,428)] if j else [(-322,-445),(116,296),(631,473),(724,85),(393,-30),(399,-272),(-331,-468)]
-route=[]
-for a,b in zip(anchors,anchors[1:]+anchors[:1]):
- path=nx.shortest_path(G,near(*a),near(*b),weight='d')
- print(p(path[0]),round(nx.path_weight(G,path,'d')),list(dict.fromkeys(G[u][v]['name'].replace('Sudirman Central Business District ','') for u,v in zip(path,path[1:]))))
- route+=path[:-1]
-line=LineString([pts[i] for i in route+[route[0]]])
+if city == 'hi':
+ import math
+ # Join opposite carriageways with two closed-course hairpins.
+ def link(a,b):
+  x,z=pts[a];u,v=pts[b]
+  return [((x+u)/2+(x-u)/2*math.cos(t)-(z-v)/2*math.sin(t),
+           (z+v)/2+(z-v)/2*math.cos(t)+(x-u)/2*math.sin(t))
+          for t in [math.pi*i/16 for i in range(1,17)]]
+ up=nx.shortest_path(G,near(12,376),near(-8,-471),weight='d')
+ down=nx.shortest_path(G,near(13,-469),near(36,385),weight='d')
+ path=[pts[i] for i in up]+link(up[-1],down[0])+[pts[i] for i in down[1:]]+link(down[-1],up[0])
+ path[-1]=path[0]
+ line=LineString(path)
+ route=[]
+else:
+ route=[]
+ for a,b in zip(anchors,anchors[1:]+anchors[:1]):
+  path=nx.shortest_path(G,near(*a),near(*b),weight='d')
+  print(p(path[0]),round(nx.path_weight(G,path,'d')),list(dict.fromkeys(G[u][v]['name'].replace('Sudirman Central Business District ','') for u,v in zip(path,path[1:]))))
+  route+=path[:-1]
+ line=LineString([pts[i] for i in route+[route[0]]])
 print(line.length,line.is_simple,[p(i) for i in set(route) if route.count(i)>1][:10])
 
 

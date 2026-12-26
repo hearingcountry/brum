@@ -283,6 +283,10 @@ export class CameraRig {
         clamp(safeDt * 4.5, 0, 1),
       );
 
+      // Aim into the next bend without snapping to a parallel carriageway.
+      const ahead = state.spline.sample(player.splineS + clamp(player.speedMs * .58, 10, 32));
+      const turn = player.wrongWay ? 0 : clamp(
+        ahead.tangent.x * this.right.x + ahead.tangent.z * this.right.z, -.65, .65);
       if (this.mode === 'bumper') {
         targetFov += 4;
         this.desiredPos
@@ -291,7 +295,8 @@ export class CameraRig {
         this.desiredPos.y += 1.25;
         this.desiredLook
           .copy(this.playerPos)
-          .addScaledVector(this.forward, 28);
+          .addScaledVector(this.forward, 28)
+          .addScaledVector(this.right, turn * 10);
         this.desiredLook.y += 1.1 + Math.sin(player.pitch) * 6;
         targetRoll = -player.roll * 0.4;
         this.currentPos.lerp(this.desiredPos, clamp(safeDt * 26, 0, 1));
@@ -318,7 +323,7 @@ export class CameraRig {
         // Intimate low Chase or Far chase
         const isFar = this.mode === 'far';
         const baseDist = isFar ? 8.2 : 5.55;
-        const baseHeight = isFar ? 3.45 : 2.35;
+        const baseHeight = isFar ? 3.85 : 2.68;
         const boostPullback =
           player.nitroMode === 'shockwave'
             ? 1.05
@@ -346,7 +351,7 @@ export class CameraRig {
         this.desiredLook
           .copy(this.playerPos)
           .addScaledVector(this.forward, isFar ? 13.5 : 12.5)
-          .addScaledVector(this.right, this.smoothedLateralShift * 0.3);
+          .addScaledVector(this.right, this.smoothedLateralShift * 0.3 + turn * 4.5);
         this.desiredLook.y += (isFar ? 1.3 : 1.15) - this.smoothedAirLift * 0.25;
 
         // Subtle dynamic Dutch roll during high-G CTR drifts & road banking

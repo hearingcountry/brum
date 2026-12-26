@@ -99,7 +99,7 @@ test('Manual gas, auto gas and brake priority across input devices', () => {
   assert.equal(resolvePedals(false, false, false, 0.6, 0).throttle, 0.6);
 });
 
-for (const [circuitId, weatherId] of [['jakarta-scbd', 'rain'], ['surabaya-tunjungan', 'dusk']]) {
+for (const [circuitId, weatherId] of [['jakarta-hi', 'dusk'], ['jakarta-scbd', 'rain'], ['surabaya-tunjungan', 'dusk']]) {
   test(circuitId + ' completes two laps with seven rivals and an exact PB replay', async () => {
     const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
     const { AiRacerManager } = load('apps/web/src/engine/AiRacer.ts');
@@ -129,9 +129,17 @@ for (const [circuitId, weatherId] of [['jakarta-scbd', 'rain'], ['surabaya-tunju
 
 test('Geographic laps use local metres, stay near OSM and close cleanly', () => {
   const { getTrackSpline } = load('packages/shared/src/tracks/index.ts');
-  for (const [id, prefix] of [['jakarta-scbd', 'jkt'], ['surabaya-tunjungan', 'sby']]) {
+  for (const [id, prefix] of [['jakarta-hi', 'hi'], ['jakarta-scbd', 'jkt'], ['surabaya-tunjungan', 'sby']]) {
     const { raw } = load('packages/shared/src/tracks/' + prefix + '-line.ts').default;
     const spline = getTrackSpline(id);
+    for (const feature of [...spline.circuit.ramps,...spline.circuit.boostPads]) {
+      const a = spline.sample(feature.s).tangent;
+      for(let d=-35;d<=('tier' in feature?170:205);d+=5) {
+        const b=spline.sample(feature.s+d).tangent;
+        assert.ok(a.x*b.x+a.z*b.z>=Math.cos(Math.PI/15));
+      }
+    }
+    console.log(id, spline.circuit.ramps.length, spline.circuit.boostPads.length);
     assert.deepEqual(raw[0], raw.at(-1));
     let length = 0;
     for (let i = 1; i < raw.length; i++)

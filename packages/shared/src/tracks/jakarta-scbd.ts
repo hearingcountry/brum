@@ -61,7 +61,7 @@ const CONTROL_POINTS: TrackControlPoint[] = [
   { x: 0, y: 0.2, z: 62, halfWidth: 11.2, bank: 0.0, surface: 'asphalt' }, // ASHTA valet mega-jump
 ];
 
-export const JAKARTA_SCBD_CIRCUIT: CircuitDef = geographicCircuit({
+export const JAKARTA_BASE: CircuitDef = {
   id: 'jakarta-scbd',
   name: 'SCBD – Sudirman – HI – Blok M',
   city: 'Jakarta',
@@ -309,4 +309,5 @@ export const JAKARTA_SCBD_CIRCUIT: CircuitDef = geographicCircuit({
   },
   cardImage: '/assets/art/card-jakarta.jpg',
   skyImage: '/assets/art/sky-jakarta.jpg',
-});
+};
+export const JAKARTA_SCBD_CIRCUIT = geographicCircuit(JAKARTA_BASE);

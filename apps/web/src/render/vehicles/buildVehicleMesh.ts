@@ -766,6 +766,20 @@ function buildBajajTurbo(
   driver.position.set(0, 0.88, 0.12);
   bodyGroup.add(driver);
 
+  // Laminated rear window, weather seals and horizontal engine cooling slots.
+  const trim = makeChromeMat(ctx, '#bcc8cd');
+  const seal = trackMat(ctx, createPaperMaterial('#17232b'));
+  const rearDetail = (w:number,h:number,y:number,z:number,mat:THREE.Material) => {
+    const piece = new THREE.Mesh(trackGeo(ctx,new THREE.BoxGeometry(w,h,0.045)),mat);
+    piece.position.set(0,y,z);
+    bodyGroup.add(piece);
+  };
+  rearDetail(1.29,.49,1.34,-1.28,seal);
+  rearDetail(1.21,.41,1.34,-1.31,glassMat);
+  rearDetail(1.53,.045,1.045,-1.3,trim);
+  rearDetail(1.53,.07,.49,-1.39,trim);
+  for(let i=0;i<3;i++) rearDetail(.68,.034,.83+i*.064,-1.34,seal);
+
   // Rear turbo twin exhausts + plate B 2026 BRM
   const pipeMat = makeChromeMat(ctx, '#8A96A8');
   const pipeGeo = trackGeo(ctx, new THREE.CylinderGeometry(0.09, 0.12, 0.5, 10));

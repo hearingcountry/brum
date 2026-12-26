@@ -967,7 +967,7 @@ interface FountainAnimRefs {
   ripples: THREE.Mesh[];
 }
 
-function buildBundaranHIFountain(shadowTint: string): { group: THREE.Group; anim: FountainAnimRefs } {
+export function buildBundaranHIFountain(shadowTint: string): { group: THREE.Group; anim: FountainAnimRefs } {
   const g = new THREE.Group();
   g.name = 'landmark-bundaran-hi-fountain';
 
@@ -985,12 +985,16 @@ function buildBundaranHIFountain(shadowTint: string): { group: THREE.Group; anim
 
   // Outer white stone basin wall
   const rim = new THREE.Mesh(
-    new THREE.CylinderGeometry(35.5, 36.8, 1.85, 28),
+    new THREE.CylinderGeometry(35.5, 36.8, 1.85, 64, 1, true),
     createPaperMaterial('#F2ECE0'),
   );
   rim.position.y = 0.95;
   addPaperCutEdge(rim, '#2B2438', 0.35);
   g.add(rim);
+  const lip = new THREE.Mesh(new THREE.RingGeometry(33.65,35.6,96),createPaperMaterial('#ebe2cd'));
+  lip.rotation.x=-Math.PI/2;
+  lip.position.y=1.88;
+  g.add(lip);
 
   // Glowing turquoise water pool surface
   const waterMat = createPaperMaterial('#1CD4E0', {
@@ -1001,7 +1005,7 @@ function buildBundaranHIFountain(shadowTint: string): { group: THREE.Group; anim
     emissiveIntensity: 0.45,
   });
   const pool = new THREE.Mesh(new THREE.CylinderGeometry(33.8, 33.8, 1.5, 28), waterMat);
-  pool.position.y = 0.95;
+  pool.position.y = 1.01;
   g.add(pool);
 
   // Animated glowing concentric water ripples

@@ -65,8 +65,8 @@ export interface RecordedRaceOutcome {
   teamCityCredited: CityId;
 }
 
-const PROFILE_STORAGE_KEY = 'brum-profile-geo-v1';
-const GHOST_KEY_PREFIX = 'brum-ghost-geo-v1-';
+const PROFILE_STORAGE_KEY = 'brum-profile-geo-v2';
+const GHOST_KEY_PREFIX = 'brum-ghost-geo-v2-';
 
 const MEDAL_ORDER: Record<MedalTier, number> = {
   none: 0,
@@ -77,7 +77,7 @@ const MEDAL_ORDER: Record<MedalTier, number> = {
 };
 
 function createSeedLeaderboards(): Record<CircuitId, LocalLeaderboardEntry[]> {
-  return { 'jakarta-scbd': [], 'surabaya-tunjungan': [] };
+  return { 'jakarta-hi': [], 'jakarta-scbd': [], 'surabaya-tunjungan': [] };
 
 }
 
@@ -98,6 +98,7 @@ function createDefaultProfile(): PlayerProfile {
     completedMissions: [],
     bestTimesMs: {},
     bestMedals: {
+      'jakarta-hi': 'none',
       'jakarta-scbd': 'none',
       'surabaya-tunjungan': 'none',
     },
@@ -406,7 +407,7 @@ export class ProgressionStore {
     const fallback = createDefaultProfile();
     try {
       const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
-      const legacy = raw ? null : window.localStorage.getItem('brum-profile-v1');
+      const legacy = raw ? null : window.localStorage.getItem('brum-profile-geo-v1') ?? window.localStorage.getItem('brum-profile-v1');
       if (!raw && !legacy) return fallback;
       const parsed = JSON.parse(raw ?? legacy!) as Partial<PlayerProfile>;
       if (legacy && parsed) {
@@ -428,7 +429,7 @@ export class ProgressionStore {
           : fallback.selectedVehicle;
 
       const selectedCircuit: CircuitId =
-        parsed.selectedCircuit === 'surabaya-tunjungan' ? 'surabaya-tunjungan' : 'jakarta-scbd';
+        parsed.selectedCircuit === 'jakarta-hi' ? 'jakarta-hi' : parsed.selectedCircuit === 'surabaya-tunjungan' ? 'surabaya-tunjungan' : 'jakarta-scbd';
 
       const selectedWeather: WeatherId =
         parsed.selectedWeather === 'rain' || parsed.selectedWeather === 'heat42'
@@ -439,6 +440,7 @@ export class ProgressionStore {
 
       const seedBoards = createSeedLeaderboards();
       const localLeaderboard: Record<CircuitId, LocalLeaderboardEntry[]> = {
+        'jakarta-hi': parsed.localLeaderboard?.['jakarta-hi'] ?? [],
         'jakarta-scbd':
           Array.isArray(parsed.localLeaderboard?.['jakarta-scbd']) &&
           parsed.localLeaderboard!['jakarta-scbd']!.length > 0
@@ -481,6 +483,7 @@ export class ProgressionStore {
             ? { ...parsed.bestTimesMs }
             : {},
         bestMedals: {
+          'jakarta-hi': parsed.bestMedals?.['jakarta-hi'] ?? 'none',
           'jakarta-scbd': parsed.bestMedals?.['jakarta-scbd'] ?? 'none',
           'surabaya-tunjungan': parsed.bestMedals?.['surabaya-tunjungan'] ?? 'none',
         },

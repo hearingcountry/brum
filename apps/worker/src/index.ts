@@ -43,7 +43,7 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'brum-worker',
-    circuits: ['jakarta-scbd', 'surabaya-tunjungan'],
+    circuits: ['jakarta-scbd', 'jakarta-hi', 'surabaya-tunjungan'],
   });
 });
 

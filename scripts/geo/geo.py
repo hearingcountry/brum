@@ -2,7 +2,7 @@ import json,networkx as nx,math,sys
 from shapely.geometry import LineString,Polygon
 city=sys.argv[1]
 j=city=='jkt'
-lon,lat=(106.809,-6.226) if j else (112.74,-7.26)
+lon,lat=(106.82294,-6.19514) if city=='hi' else (106.809,-6.226) if j else (112.74,-7.26)
 # WGS84 radii of curvature evaluated at the district origin.
 phi=math.radians(lat)
 e2=0.00669437999014

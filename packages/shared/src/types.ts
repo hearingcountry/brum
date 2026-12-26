@@ -3,7 +3,7 @@
  * ZERO Three.js, ZERO DOM, ZERO Rapier imports — shared verbatim between browser & Cloudflare Workers/DOs.
  */
 
-export type CircuitId = 'jakarta-scbd' | 'surabaya-tunjungan';
+export type CircuitId = 'jakarta-hi' | 'jakarta-scbd' | 'surabaya-tunjungan';
 
 export type CityId = 'jakarta' | 'surabaya';
 

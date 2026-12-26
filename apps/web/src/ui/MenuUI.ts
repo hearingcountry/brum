@@ -56,11 +56,13 @@ const WEATHER_OPTIONS: Array<{ id: WeatherId; label: string; shortLabel: string;
 ];
 
 const CIRCUIT_LOCATION_SUBTITLES: Record<CircuitId, string> = {
+  'jakarta-hi': 'Jakarta · Bundaran HI',
   'jakarta-scbd': 'Jakarta · SCBD 1:1',
   'surabaya-tunjungan': 'Surabaya · Tunjungan 1:1',
 };
 
 const CIRCUIT_SHORT_LABELS: Record<CircuitId, string> = {
+  'jakarta-hi': 'Bundaran HI',
   'jakarta-scbd': 'Jakarta SCBD',
   'surabaya-tunjungan': 'Surabaya Tunjungan',
 };
@@ -804,6 +806,7 @@ export class MenuUI {
           <div class="modal-body">
             <div class="hub-tabs">
               <button class="choice-pill ${circuitId === 'jakarta-scbd' ? 'choice-pill--active' : ''}" data-lb-circuit="jakarta-scbd">Jakarta SCBD</button>
+              <button class="choice-pill ${circuitId === 'jakarta-hi' ? 'choice-pill--active' : ''}" data-lb-circuit="jakarta-hi">Bundaran HI</button>
               <button class="choice-pill ${circuitId === 'surabaya-tunjungan' ? 'choice-pill--active' : ''}" data-lb-circuit="surabaya-tunjungan">Surabaya Tunjungan</button>
             </div>
             <div class="medal-strip" style="margin-bottom:14px;">

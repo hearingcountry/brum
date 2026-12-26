@@ -867,7 +867,7 @@ export class SceneRenderer {
       mesh.position.set(deb.pos.x, deb.pos.y, deb.pos.z);
       mesh.rotation.set(deb.rot.x, deb.rot.y, deb.rot.z);
       const remain01 = clamp(1 - deb.lifeMs / Math.max(1, deb.maxLifeMs), 0, 1);
-      mesh.scale.setScalar(remain01 < 0.25 ? remain01 * 4 : 1);
+      mesh.scale.setScalar(0.52 * Math.min(1, remain01 * 4));
     }
     for (const [id, mesh] of this.debrisMeshes) {
       if (!activeDebrisIds.has(id)) {

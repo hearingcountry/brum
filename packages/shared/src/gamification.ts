@@ -86,7 +86,7 @@ export const DAILY_MISSIONS: readonly DailyMissionDef[] = [
   {
     id: 'lompati-bundaran-hi',
     title: 'TERBANG DI SCBD',
-    description: 'Ambil ramp di tikungan Northway menuju Southway.',
+    description: 'Ambil ramp di ruas lurus SCBD Northway.',
     icon: '⛲',
     rewardCoins: 200,
     rewardXp: 140,

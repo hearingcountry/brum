@@ -580,11 +580,11 @@ export class ParticleSystem {
               fr,
               fg,
               fb,
-              fSize,
-              0.18,
-              0.18 + Math.random() * 0.14,
+              fSize * 0.46,
+              0.08,
+              0.08 + Math.random() * 0.05,
               1.5,
-              0.92,
+              0.58,
             );
           }
         }

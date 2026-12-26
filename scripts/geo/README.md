@@ -4,6 +4,7 @@ Data jalan, tapak bangunan, ruang hijau dan air © [OpenStreetMap contributors](
 
 | Area | Batas ekstrak OSM (barat,selatan,timur,utara) | Panjang garis sumber | Lap game | Tapak |
 |---|---|---:|---:|---:|
+| Bundaran HI | 106.815,-6.203,106.829,-6.185 | 1.834,30 m | 1.828,31 m | 185 |
 | SCBD | 106.801,-6.234,106.817,-6.219 | 1.895,03 m | 1.886,47 m | 285 |
 | Tunjungan | 112.733,-7.267,112.747,-7.252 | 3.357,49 m | 3.339,90 m | 1.867 |
 
@@ -13,10 +14,11 @@ Lintasan tertutup mengikuti jaringan jalan tanpa mempertimbangkan larangan arah 
 
 ## Regenerasi
 
-Python dengan networkx dan shapely. Simpan ekstrak JSON dari endpoint https://api.openstreetmap.org/api/0.6/map.json?bbox= dengan batas di tabel sebagai jkt.json dan sby.json di direktori kerja. Dari root proyek jalankan:
+Python dengan networkx dan shapely. Simpan ekstrak JSON dari endpoint https://api.openstreetmap.org/api/0.6/map.json?bbox= dengan batas di tabel sebagai hi.json, jkt.json dan sby.json di direktori kerja. Dari root proyek jalankan:
 
+    python scripts/geo/export.py hi
     python scripts/geo/export.py jkt
     python scripts/geo/export.py sby
     npm test
 
-Data OSM dapat berubah. Periksa simpang, loop, jarak dan posisi sektor sebelum merilis versi baru. Rekor geo-v1 memakai ruang penyimpanan terpisah dari versi arcade. Profil lama tetap disimpan dan progres nonwaktu diwarisi.
+Data OSM dapat berubah. Periksa simpang, loop, jarak dan posisi sektor sebelum merilis versi baru. Bundaran HI mengikuti ruas Sudirman dan Thamrin dengan dua sambungan putar balik khusus balapan. Patung dan air mancur dimodelkan secara artistik. Rekor geo-v2 memakai ruang penyimpanan terpisah dari versi arcade. Profil lama tetap disimpan dan progres nonwaktu diwarisi.
