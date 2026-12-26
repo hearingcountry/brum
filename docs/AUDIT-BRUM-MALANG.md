@@ -1,6 +1,6 @@
 # BRUM — apakah perlu ganti arah?
 
-Laporan keputusan produk dan audit teknis · 26 Desember 2026  
+Laporan keputusan produk dan audit teknis · 26 Desember 2026
 Brum `416597a` · Formula Stats `c242375` · Malang, Jawa Timur
 
 **Pertahankan balapan arcade. Jadikan pintu masuknya kasual. Uji satu sprint lokal yang bisa dimainkan ulang dalam semenit, lalu putuskan nasib mode penuh dari perilaku pemain.** Jangan mulai dengan membangun kota ketiga. Gunakan sepotong Tunjungan untuk menguji kendali dan satu adegan Malang untuk menguji daya tarik tempat. Pisahkan kedua eksperimen supaya hasilnya bisa dibaca.
@@ -129,4 +129,3 @@ Angka ini merupakan batas eksperimen yang diusulkan, bukan tolok ukur industri a
 ### Batas laporan
 
 Audit mencakup pembacaan sumber lokal, dokumentasi dua contoh GitHub, HTML publik dan FAQ resmi Insyntive, lima gambar dari pengguna, sumber pasar tertaut, build, pemeriksaan tipe dan uji logika lokal. Game pesaing tidak dimainkan langsung. Belum ada pengukuran FPS, uji sentuh fisik, uji layanan produksi, wawancara pemain atau data penjualan. Temuan kode yang belum direproduksi di UI adalah risiko yang perlu diuji. Tidak ada perubahan pada kode game.
-

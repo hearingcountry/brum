@@ -12,4 +12,3 @@ const rows = packages.map(name => {
 const output = ['# Roadmap Brum','','Ubah checklist di docs/roadmap lalu jalankan `npm run roadmap:sync`.','',...rows,''].join('\n');
 if (process.argv.includes('--sync')) writeFileSync('ROADMAP.md', output);
 else console.log(output);
-
