@@ -15,8 +15,8 @@ import type {
   RaceRuntimeState,
   WorldTrackBuild,
 } from '../contracts';
-import { buildJakartaSCBD } from './tracks/buildJakartaSCBD';
-import { buildSurabayaTunjungan } from './tracks/buildSurabayaTunjungan';
+import { buildGeographicCity } from './tracks/buildGeographicCity';
+
 import {
   buildVehicleMesh,
   createGhostVehicleMesh,
@@ -407,11 +407,7 @@ export class SceneRenderer {
     this.cameraRig.reset();
     this.particles.reset();
 
-    // Build selected Indonesian City Track!
-    const builtTrack: WorldTrackBuild =
-      circuit.id === 'jakarta-scbd'
-        ? buildJakartaSCBD(circuit, spline)
-        : buildSurabayaTunjungan(circuit, spline);
+    const builtTrack = buildGeographicCity(circuit, spline);
     this.worldTrack = builtTrack;
     this.scene.add(builtTrack.root);
     this.roadDeckMesh = builtTrack.root.getObjectByName('track-road-deck') as THREE.Mesh | null;

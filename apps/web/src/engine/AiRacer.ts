@@ -174,7 +174,7 @@ export class AiRacerManager {
     this.globalToastCooldownMs = 4500; // Wait a few seconds after GO before first toast
 
     for (const r of racers) {
-      if (r.isPlayer) continue;
+      // The player needs a steering slot for the post-finish camera cruise too.
       const base = AI_PERSONALITIES[r.vehicleId];
       // Spread skill across slots so there is a genuine lead pack, mid-pack, and rear pack
       const slotSkillJitter = ((r.slot % 5) - 2) * 0.022;
@@ -219,7 +219,7 @@ export class AiRacerManager {
     // Check overtake toast against player (only once per tick cycle via global cooldown)
     if (racer.slot === 0 || this.globalToastCooldownMs > 0) {
       // decrement gently scaled per AI count so it ticks roughly once per dtMs
-      this.globalToastCooldownMs = Math.max(0, this.globalToastCooldownMs - dtMs / Math.max(1, this.slots.size));
+      this.globalToastCooldownMs = Math.max(0, this.globalToastCooldownMs - dtMs / Math.max(1, this.slots.size - 1));
     }
 
     const isAheadNow = racer.lapProgress > ctx.player.lapProgress;

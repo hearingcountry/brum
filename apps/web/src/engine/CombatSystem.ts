@@ -855,7 +855,7 @@ export class CombatSystem {
         const dx = victim.pos.x - proj.pos.x;
         const dz = victim.pos.z - proj.pos.z;
         const dist = Math.hypot(dx, dz);
-        if (dist > blastRadius) continue;
+        if (Math.abs(victim.pos.y - proj.pos.y) > 3.5 || dist > blastRadius) continue;
 
         if (this.tryShieldBlock(victim, actor, 'gas-melon', ctx)) continue;
 

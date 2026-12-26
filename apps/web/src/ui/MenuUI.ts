@@ -22,6 +22,8 @@ export interface TouchInputState {
   steerLeft: boolean;
   steerRight: boolean;
   hopHeld: boolean;
+  gas: boolean;
+  brake: boolean;
   nitroHeld: boolean;
 }
 
@@ -34,7 +36,7 @@ export interface MenuCallbacks {
   onSettingsChanged: (settings: UserSettings) => void;
   onPlayUiSfx: (kind: 'paper-popup' | 'drift-stage-3' | 'basuri-horn' | 'bump') => void;
   onTouchStateChange: (touch: TouchInputState) => void;
-  onTouchAction: (action: 'hop' | 'nitro' | 'item' | 'horn' | 'pause') => void;
+  onTouchAction: (action: 'hop' | 'nitro' | 'item' | 'horn' | 'reset' | 'pause') => void;
 }
 
 type ActiveModal =
@@ -54,8 +56,8 @@ const WEATHER_OPTIONS: Array<{ id: WeatherId; label: string; shortLabel: string;
 ];
 
 const CIRCUIT_LOCATION_SUBTITLES: Record<CircuitId, string> = {
-  'jakarta-scbd': 'Jakarta · SCBD – Bundaran HI',
-  'surabaya-tunjungan': 'Surabaya · Jl. Tunjungan – Tugu Pahlawan',
+  'jakarta-scbd': 'Jakarta · SCBD 1:1',
+  'surabaya-tunjungan': 'Surabaya · Tunjungan 1:1',
 };
 
 const CIRCUIT_SHORT_LABELS: Record<CircuitId, string> = {
@@ -121,6 +123,7 @@ export class MenuUI {
     steerLeft: false,
     steerRight: false,
     hopHeld: false,
+    gas: false, brake: false,
     nitroHeld: false,
   };
 
@@ -182,7 +185,8 @@ export class MenuUI {
   }
 
   public setRacingTouchActive(active: boolean): void {
-    this.touchState = { steerLeft: false, steerRight: false, hopHeld: false, nitroHeld: false };
+    this.touchEl.querySelectorAll('.touch-btn--active').forEach(btn => btn.classList.remove('touch-btn--active'));
+    this.touchState = { gas: false, brake: false, steerLeft: false, steerRight: false, hopHeld: false, nitroHeld: false };
     this.cb.onTouchStateChange({ ...this.touchState });
 
     this.touchEl.classList.remove('touch-controls--visible', 'touch-controls--auto');
@@ -395,7 +399,7 @@ export class MenuUI {
         <div class="circuit-postcard ${selected ? 'circuit-postcard--active' : ''}" data-select-circuit="${c.id}">
           <div class="circuit-art-wrap">
             <img src="${c.cardImage}" alt="${escapeHtml(c.name)}" />
-            <span class="circuit-city-tag">${c.city.toUpperCase()} · ${c.laps} LAP</span>
+            <span class="circuit-city-tag">${c.city.toUpperCase()} · ${Math.round(c.lengthMeters)} M · ${c.laps} LAP</span>
             <span class="circuit-medal-tag">PB ${bestMs ? formatRaceTime(bestMs) : '--:--.--'} · ${medalLabel(bestMedal)}</span>
           </div>
           <div class="circuit-info">
@@ -644,7 +648,7 @@ export class MenuUI {
           <div class="team-picker-grid">
             <div class="team-card ${profile.teamCity === 'jakarta' ? 'team-card--active' : ''}" data-pick-team="jakarta">
               <h3 style="margin:0 0 6px;font-size:1.05rem;">TIM JAKARTA SCBD</h3>
-              <p style="margin:0;font-size:0.78rem;color:var(--text-secondary);">Jalur Sudirman, Busway, &amp; Kopi Susu Gula Aren.</p>
+              <p style="margin:0;font-size:0.78rem;color:var(--text-secondary);">Northway, Pacific Place, &amp; Kopi Susu Gula Aren.</p>
               <div style="margin-top:10px;font-size:0.78rem;font-weight:800;color:var(--gold-bright);">${profile.teamCity === 'jakarta' ? '✓ Tim Aktif' : 'Gabung Tim Jakarta'}</div>
             </div>
             <div class="team-card ${profile.teamCity === 'surabaya' ? 'team-card--active' : ''}" data-pick-team="surabaya">
@@ -793,7 +797,7 @@ export class MenuUI {
           <div class="modal-header modal-header--cyan">
             <div>
               <h2 class="modal-title">Papan Peringkat Lokal</h2>
-              <div class="modal-subtitle">PB Ghost otomatis tersimpan saat cetak rekor baru</div>
+              <div class="modal-subtitle">Rekor lokal · Lintasan geografis</div>
             </div>
             <button class="btn btn--ghost btn--sm" data-action="back-title">✕ Tutup</button>
           </div>
@@ -1097,7 +1101,7 @@ export class MenuUI {
               <div class="podium-stat-box"><small>Top Speed</small><strong>${Math.round(player.maxSpeedKmh)} km/h</strong></div>
               <div class="podium-stat-box"><small>Props Hancur</small><strong>${player.propsSmashed}</strong></div>
               <div class="podium-stat-box"><small>Takedowns</small><strong>${player.takedowns}</strong></div>
-              <div class="podium-stat-box"><small>Rank Board</small><strong>#${outcome.leaderboardRank}</strong></div>
+              <div class="podium-stat-box"><small>Peringkat PB Lokal</small><strong>${outcome.leaderboardRank > 15 ? 'Di luar 15 besar' : '#' + outcome.leaderboardRank}</strong></div>
             </div>
 
             <div class="podium-columns">
@@ -1254,11 +1258,14 @@ export class MenuUI {
 
   private buildTouchControls(): void {
     this.touchEl.innerHTML = `
+      <button class="touch-btn touch-reset" data-touch="reset">RESET</button>
       <div class="touch-left-pad">
         <button class="touch-btn touch-btn--steer" data-touch="left" aria-label="Belok Kiri">◀</button>
         <button class="touch-btn touch-btn--steer" data-touch="right" aria-label="Belok Kanan">▶</button>
       </div>
       <div class="touch-right-pad">
+        <button class="touch-btn" data-touch="brake">REM</button>
+        <button class="touch-btn" data-touch="gas">GAS</button>
         <button class="touch-btn touch-btn--item" data-touch="item" aria-label="Item">🎁<small style="font-size:0.6rem;opacity:0.85;">ITEM</small></button>
         <button class="touch-btn" data-touch="horn" aria-label="Klakson Basuri">📯<small style="font-size:0.6rem;opacity:0.85;">HORN</small></button>
         <button class="touch-btn touch-btn--drift" data-touch="drift" aria-label="Hop / Drift">🔥<small style="font-size:0.6rem;opacity:0.85;">DRIFT</small></button>
@@ -1287,8 +1294,17 @@ export class MenuUI {
       btn.addEventListener('pointerdown', down);
       btn.addEventListener('pointerup', up);
       btn.addEventListener('pointercancel', up);
+      btn.addEventListener('lostpointercapture', up);
     };
 
+    for (const pedal of ['gas', 'brake'] as const) {
+      const setHeld = (held: boolean) => {
+        this.touchState[pedal] = held;
+        this.cb.onTouchStateChange({ ...this.touchState });
+      };
+      bindHold(`[data-touch="${pedal}"]`, () => setHeld(true), () => setHeld(false));
+    }
+    bindHold('[data-touch="reset"]', () => this.cb.onTouchAction('reset'), () => {});
     bindHold(
       '[data-touch="left"]',
       () => {

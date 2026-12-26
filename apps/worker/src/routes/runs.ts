@@ -3,7 +3,7 @@ import {
   CIRCUITS_BY_ID,
   VEHICLES_BY_ID,
   computeRaceRewards,
-  getCircuit,
+  getCircuit, eventCircuit,
   validateTimeTrialRun,
   type CircuitId,
   type CityId,
@@ -69,10 +69,6 @@ interface DriverRow {
   coins: number;
 }
 
-interface ExistingBestRow {
-  lap_ms: number;
-  updated_at: number;
-}
 
 interface CityWarRow {
   city_id: CityId;
@@ -213,7 +209,7 @@ runsRoutes.post('/start', async (c) => {
         session_id, driver_id, circuit_id, vehicle_id, weather_id,
         nonce, status, started_at, expires_at
       ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
-    ).bind(sessionId, driverId, body.circuitId, body.vehicleId, weatherId, nonce, now, expiresAt),
+    ).bind(sessionId, driverId, eventCircuit(body.circuitId), body.vehicleId, weatherId, nonce, now, expiresAt),
   ]);
 
   return c.json(
@@ -235,7 +231,7 @@ runsRoutes.post('/start', async (c) => {
 /**
  * POST /api/runs/finish
  * Verifies session nonce & physics plausibility via `@brum/shared`'s `validateTimeTrialRun`,
- * persists `time_trial_runs`, upserts `leaderboard_best`, optionally stores ghost binary in R2,
+ * persists `time_trial_runs`, upserts `event_bests`, optionally stores ghost binary in R2,
  * increments `city_war_totals` (Jakarta vs Surabaya), and returns rank & rewards.
  */
 runsRoutes.post('/finish', async (c) => {
@@ -263,30 +259,19 @@ runsRoutes.post('/finish', async (c) => {
     return c.json({ ok: false, error: 'INVALID_VEHICLE', message: 'Unknown vehicleId.' }, 400);
   }
 
-  const lapInput: number | number[] | null =
-    Array.isArray(body.lapTimesMs) && body.lapTimesMs.length > 0
-      ? body.lapTimesMs
-      : body.lapMs !== undefined
-        ? body.lapMs
-        : null;
-
-  if (lapInput === null) {
-    return c.json(
-      { ok: false, error: 'MISSING_LAP_TIME', message: 'Provide lapMs or lapTimesMs.' },
-      400,
-    );
+  const lapInput = body.lapTimesMs ?? body.lapMs;
+  if (!Array.isArray(lapInput) || lapInput.length !== getCircuit(body.circuitId).laps ||
+      !lapInput.every(ms => Number.isSafeInteger(ms) && ms > 0)) {
+    return c.json({ ok: false, error: 'INVALID_LAPS', message: 'Provide one integer time in ms per lap.' }, 400);
   }
 
   const now = Date.now();
-  const [sessionRes, driverRes, existingBestRes] = await c.env.DB.batch([
+  const [sessionRes, driverRes] = await c.env.DB.batch([
     c.env.DB.prepare(
       `SELECT session_id, driver_id, circuit_id, vehicle_id, weather_id, nonce, status, started_at, expires_at
        FROM race_sessions WHERE session_id = ?`,
     ).bind(sessionId),
     c.env.DB.prepare(`SELECT driver_id, xp, coins FROM drivers WHERE driver_id = ?`).bind(driverId),
-    c.env.DB.prepare(
-      `SELECT lap_ms, updated_at FROM leaderboard_best WHERE circuit_id = ? AND driver_id = ?`,
-    ).bind(body.circuitId, driverId),
   ]);
 
   const session = (sessionRes?.results?.[0] as SessionRow | undefined) ?? null;
@@ -300,7 +285,7 @@ runsRoutes.post('/finish', async (c) => {
     );
   }
   if (now > session.expires_at) {
-    await c.env.DB.prepare(`UPDATE race_sessions SET status = 'expired' WHERE session_id = ?`)
+    await c.env.DB.prepare(`UPDATE race_sessions SET status = 'expired' WHERE session_id = ? AND status = 'active'`)
       .bind(sessionId)
       .run();
     return c.json({ ok: false, error: 'SESSION_EXPIRED', message: 'Race session expired.' }, 410);
@@ -310,8 +295,9 @@ runsRoutes.post('/finish', async (c) => {
   if (
     !nonceMatches ||
     session.driver_id !== driverId ||
-    session.circuit_id !== body.circuitId ||
-    session.vehicle_id !== body.vehicleId
+    session.circuit_id !== eventCircuit(body.circuitId) ||
+    session.vehicle_id !== body.vehicleId ||
+    (body.weatherId !== undefined && body.weatherId !== session.weather_id)
   ) {
     return c.json(
       { ok: false, error: 'SESSION_MISMATCH', message: 'Session nonce or run metadata does not match.' },
@@ -341,7 +327,7 @@ runsRoutes.post('/finish', async (c) => {
 
   if (!validation.valid || reasons.length > 0) {
     await c.env.DB.prepare(
-      `UPDATE race_sessions SET status = 'rejected', completed_at = ? WHERE session_id = ?`,
+      `UPDATE race_sessions SET status = 'rejected', completed_at = ? WHERE session_id = ? AND status = 'active'`,
     )
       .bind(now, sessionId)
       .run();
@@ -358,19 +344,14 @@ runsRoutes.post('/finish', async (c) => {
   }
 
   const runId = crypto.randomUUID();
-  const lapTimesArray = Array.isArray(lapInput)
-    ? lapInput.map((v) => Math.round(v))
-    : [validation.computedTotalMs];
-  const leaderboardLapMs = validation.computedTotalMs;
+  const lapTimesArray = lapInput;
+  const bestLapMs = Math.min(...lapInput);
   const maxSpeedKmh =
     typeof body.maxSpeedKmh === 'number' && Number.isFinite(body.maxSpeedKmh)
       ? Number(body.maxSpeedKmh.toFixed(1))
       : validation.computedAvgSpeedKmh;
 
   const existingDriver = (driverRes?.results?.[0] as DriverRow | undefined) ?? null;
-  const existingBest = (existingBestRes?.results?.[0] as ExistingBestRow | undefined) ?? null;
-  const isPersonalBest = !existingBest || leaderboardLapMs < existingBest.lap_ms;
-
   // Compute authoritative Coins, XP, Medal, Star Rating, and Jakarta vs Surabaya City War points
   const rewards = computeRaceRewards({
     circuitId: body.circuitId,
@@ -408,26 +389,6 @@ runsRoutes.post('/finish', async (c) => {
     }
   }
 
-  // Atomically claim the active session before mutating R2/D1 to prevent concurrent replay double-awards
-  const claimResult = await c.env.DB.prepare(
-    `UPDATE race_sessions
-     SET status = 'completed', completed_at = ?
-     WHERE session_id = ? AND status = 'active'`,
-  )
-    .bind(now, sessionId)
-    .run();
-
-  if (!claimResult.meta.changes) {
-    return c.json(
-      {
-        ok: false,
-        error: 'SESSION_ALREADY_USED',
-        message: 'Race session was already finalized.',
-      },
-      409,
-    );
-  }
-
   // Optional compact ghost replay upload to R2 (`ghosts/{circuit}/{runId}.brum`)
   let ghostR2Key: string | null = null;
   if (ghostBytes) {
@@ -442,15 +403,15 @@ runsRoutes.post('/finish', async (c) => {
         runId,
         driverId,
         vehicleId: body.vehicleId,
-        lapMs: String(leaderboardLapMs),
+        lapMs: String(bestLapMs),
       },
     });
   }
 
   const homeCity: CityId = VEHICLES_BY_ID[body.vehicleId].cityOrigin;
 
-  // Atomic D1 batch write across driver, time_trial_runs, leaderboard_best & city_war_totals
-  await c.env.DB.batch([
+  // Atomic D1 batch write across driver, time_trial_runs, event_bests & city_war_totals
+  const batch = [
     c.env.DB.prepare(
       `INSERT INTO drivers (
         driver_id, handle, home_city, coins, xp, selected_vehicle_id, created_at, updated_at
@@ -474,10 +435,10 @@ runsRoutes.post('/finish', async (c) => {
       sessionId,
       driverId,
       driverName,
-      body.circuitId,
+      eventCircuit(body.circuitId),
       body.vehicleId,
       weatherId,
-      leaderboardLapMs,
+      bestLapMs,
       validation.computedTotalMs,
       JSON.stringify(lapTimesArray),
       body.sectorMs ? JSON.stringify(body.sectorMs.map((s) => Math.round(s))) : null,
@@ -490,11 +451,11 @@ runsRoutes.post('/finish', async (c) => {
     ),
 
     c.env.DB.prepare(
-      `INSERT INTO leaderboard_best (
+      `INSERT INTO event_bests (
         circuit_id, driver_id, driver_name, vehicle_id, weather_id,
         lap_ms, total_ms, max_speed_kmh, medal, best_run_id, ghost_r2_key, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(circuit_id, driver_id) DO UPDATE SET
+      ON CONFLICT(circuit_id, vehicle_id, weather_id, driver_id) DO UPDATE SET
         driver_name = excluded.driver_name,
         vehicle_id = excluded.vehicle_id,
         weather_id = excluded.weather_id,
@@ -503,16 +464,16 @@ runsRoutes.post('/finish', async (c) => {
         max_speed_kmh = excluded.max_speed_kmh,
         medal = excluded.medal,
         best_run_id = excluded.best_run_id,
-        ghost_r2_key = COALESCE(excluded.ghost_r2_key, leaderboard_best.ghost_r2_key),
+        ghost_r2_key = excluded.ghost_r2_key,
         updated_at = excluded.updated_at
-      WHERE excluded.lap_ms < leaderboard_best.lap_ms`,
+      WHERE excluded.total_ms < event_bests.total_ms`,
     ).bind(
-      body.circuitId,
+      eventCircuit(body.circuitId),
       driverId,
       driverName,
       body.vehicleId,
       weatherId,
-      leaderboardLapMs,
+      bestLapMs,
       validation.computedTotalMs,
       maxSpeedKmh,
       rewards.medal,
@@ -529,25 +490,33 @@ runsRoutes.post('/finish', async (c) => {
          runs_count = city_war_totals.runs_count + 1,
          updated_at = excluded.updated_at`,
     ).bind(rewards.cityWarPoints.city, rewards.cityWarPoints.points, now),
-  ]);
-
-  // Read updated leaderboard rank (using idx_lb_rank) & City Wars standings
-  const effectiveBestLapMs = isPersonalBest ? leaderboardLapMs : existingBest!.lap_ms;
-  const effectiveBestUpdatedAt = isPersonalBest ? now : existingBest!.updated_at;
+  ];
+  // The insert trigger claims the session inside this same transaction.
+  try {
+    await c.env.DB.batch(batch);
+  } catch (error) {
+    if (String(error).includes('SESSION_ALREADY_USED')) {
+      if (ghostR2Key) await c.env.ASSETS_BUCKET.delete(ghostR2Key);
+      return c.json({ ok: false, error: 'SESSION_ALREADY_USED' }, 409);
+    }
+    throw error;
+  }
 
   const [rankRes, cityWarRes] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `SELECT COUNT(*) + 1 AS rank
-       FROM leaderboard_best
-       WHERE circuit_id = ?
-         AND (lap_ms < ? OR (lap_ms = ? AND updated_at < ?))`,
-    ).bind(body.circuitId, effectiveBestLapMs, effectiveBestLapMs, effectiveBestUpdatedAt),
+      `SELECT best_run_id, (SELECT COUNT(*) + 1 FROM event_bests b
+          WHERE b.circuit_id = a.circuit_id AND b.vehicle_id = a.vehicle_id
+            AND b.weather_id = a.weather_id
+            AND (b.total_ms, b.updated_at, b.driver_id) < (a.total_ms, a.updated_at, a.driver_id)) AS rank
+       FROM event_bests a
+       WHERE circuit_id = ? AND vehicle_id = ? AND weather_id = ? AND driver_id = ?`,
+    ).bind(eventCircuit(body.circuitId), body.vehicleId, weatherId, driverId),
     c.env.DB.prepare(
       `SELECT city_id, points, runs_count, updated_at FROM city_war_totals ORDER BY city_id ASC`,
     ),
   ]);
 
-  const rankRow = rankRes?.results?.[0] as { rank: number } | undefined;
+  const rankRow = rankRes?.results?.[0] as { rank: number; best_run_id: string } | undefined;
   const rank = rankRow?.rank ?? 1;
 
   const cityWars: Record<CityId, { points: number; runsCount: number; updatedAt: number }> = {
@@ -570,9 +539,9 @@ runsRoutes.post('/finish', async (c) => {
       runId,
       circuitId: body.circuitId,
       vehicleId: body.vehicleId,
-      isPersonalBest,
+      isPersonalBest: rankRow?.best_run_id === runId,
       rank,
-      lapMs: leaderboardLapMs,
+      lapMs: bestLapMs,
       totalMs: validation.computedTotalMs,
       avgSpeedKmh: validation.computedAvgSpeedKmh,
       maxSpeedKmh,

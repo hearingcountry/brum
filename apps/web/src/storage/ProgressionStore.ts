@@ -65,8 +65,8 @@ export interface RecordedRaceOutcome {
   teamCityCredited: CityId;
 }
 
-const PROFILE_STORAGE_KEY = 'brum-profile-v1';
-const GHOST_KEY_PREFIX = 'brum-ghost-';
+const PROFILE_STORAGE_KEY = 'brum-profile-geo-v1';
+const GHOST_KEY_PREFIX = 'brum-ghost-geo-v1-';
 
 const MEDAL_ORDER: Record<MedalTier, number> = {
   none: 0,
@@ -77,96 +77,8 @@ const MEDAL_ORDER: Record<MedalTier, number> = {
 };
 
 function createSeedLeaderboards(): Record<CircuitId, LocalLeaderboardEntry[]> {
-  return {
-    'jakarta-scbd': [
-      {
-        handle: '@KevinSenopati',
-        vehicleId: 'lcgc-scbd',
-        lapMs: 95_420,
-        medal: 'gacor',
-        date: '2026-12-18',
-      },
-      {
-        handle: '@BosHendraVIP',
-        vehicleId: 'pajeroner-strobo',
-        lapMs: 103_180,
-        medal: 'gold',
-        date: '2026-12-17',
-      },
-      {
-        handle: '@MasDika5Star',
-        vehicleId: 'ojol-gacor',
-        lapMs: 109_650,
-        medal: 'silver',
-        date: '2026-12-17',
-      },
-      {
-        handle: '@BangJaliSCBD',
-        vehicleId: 'bajaj-turbo',
-        lapMs: 116_340,
-        medal: 'silver',
-        date: '2026-12-16',
-      },
-      {
-        handle: '@MangUjang500',
-        vehicleId: 'tahu-bulat',
-        lapMs: 123_890,
-        medal: 'bronze',
-        date: '2026-12-16',
-      },
-      {
-        handle: '@BuRinaSeinKiri',
-        vehicleId: 'matic-emak',
-        lapMs: 130_750,
-        medal: 'bronze',
-        date: '2026-12-15',
-      },
-    ],
-    'surabaya-tunjungan': [
-      {
-        handle: '@MasBrewogHoreg',
-        vehicleId: 'sound-horeg',
-        lapMs: 93_260,
-        medal: 'gacor',
-        date: '2026-12-18',
-      },
-      {
-        handle: '@CakTonoTunjungan',
-        vehicleId: 'angkot-lyn',
-        lapMs: 101_540,
-        medal: 'gold',
-        date: '2026-12-17',
-      },
-      {
-        handle: '@BuRinaSeinKiri',
-        vehicleId: 'matic-emak',
-        lapMs: 108_410,
-        medal: 'silver',
-        date: '2026-12-17',
-      },
-      {
-        handle: '@MasDika5Star',
-        vehicleId: 'ojol-gacor',
-        lapMs: 114_920,
-        medal: 'silver',
-        date: '2026-12-16',
-      },
-      {
-        handle: '@BangJaliSCBD',
-        vehicleId: 'bajaj-turbo',
-        lapMs: 122_640,
-        medal: 'bronze',
-        date: '2026-12-16',
-      },
-      {
-        handle: '@MangUjang500',
-        vehicleId: 'tahu-bulat',
-        lapMs: 128_980,
-        medal: 'bronze',
-        date: '2026-12-15',
-      },
-    ],
-  };
+  return { 'jakarta-scbd': [], 'surabaya-tunjungan': [] };
+
 }
 
 function createDefaultProfile(): PlayerProfile {
@@ -312,18 +224,14 @@ export class ProgressionStore {
   }
 
   public hasGhost(circuitId: CircuitId): boolean {
-    try {
-      return window.localStorage.getItem(`${GHOST_KEY_PREFIX}${circuitId}`) !== null;
-    } catch {
-      return false;
-    }
+    return this.loadGhost(circuitId) !== null;
   }
 
-  public saveGhost(circuitId: CircuitId, frames: GhostFrame[]): boolean {
+  public saveGhost(circuitId: CircuitId, frames: GhostFrame[], vehicle = this.profile.selectedVehicle, weather = this.profile.selectedWeather): boolean {
     if (!frames.length) return false;
     try {
-      // Cap stored frames at ~2400 (4 minutes at 10Hz) to stay compact
-      const capped = frames.length > 2400 ? frames.slice(0, 2400) : frames;
+      // Uniform sampling retains both endpoints, including the exact finish.
+      const capped = frames.length > 2400 ? Array.from({ length: 2400 }, (_, i) => frames[Math.round(i * (frames.length - 1) / 2399)]!) : frames;
       const packed: CompactGhostTuple[] = capped.map((f) => [
         Math.round(f.timeMs),
         r2(f.pos.x),
@@ -337,19 +245,26 @@ export class ProgressionStore {
         NITRO_TO_CODE[f.nitroMode] ?? 0,
         f.drifting ? 1 : 0,
       ]);
-      window.localStorage.setItem(`${GHOST_KEY_PREFIX}${circuitId}`, JSON.stringify(packed));
+      window.localStorage.setItem(`${GHOST_KEY_PREFIX}${circuitId}`, JSON.stringify({ version: 2, vehicle, weather, frames: packed }));
       return true;
     } catch {
       return false;
     }
   }
 
-  public loadGhost(circuitId: CircuitId): GhostFrame[] | null {
+  public loadGhost(circuitId: CircuitId, vehicle = this.profile.selectedVehicle, weather = this.profile.selectedWeather): GhostFrame[] | null {
     try {
       const raw = window.localStorage.getItem(`${GHOST_KEY_PREFIX}${circuitId}`);
       if (!raw) return null;
-      const parsed = JSON.parse(raw) as CompactGhostTuple[];
+      const data = JSON.parse(raw);
+      // Old tuples have no vehicle, weather or trustworthy finish metadata.
+      if (data?.version !== 2 || data.vehicle !== vehicle || data.weather !== weather) return null;
+      const parsed = data.frames as CompactGhostTuple[];
       if (!Array.isArray(parsed) || parsed.length === 0) return null;
+      const best = this.profile.bestTimesMs[circuitId];
+      if (best != null && parsed[parsed.length - 1]?.[0] !== best) return null;
+      if (parsed.some((row, i) => !Array.isArray(row) || row.length !== 11 ||
+          !row.every(Number.isFinite) || (i > 0 && row[0] <= parsed[i - 1]![0]))) return null;
       return parsed.map((row) => ({
         timeMs: Number(row[0]) || 0,
         pos: {
@@ -378,6 +293,7 @@ export class ProgressionStore {
     maxStuntCombo: number;
     itemHits: number;
     spin360Takedowns: number;
+    weatherId: WeatherId;
     ghostFrames: GhostFrame[];
   }): RecordedRaceOutcome {
     const circuit = getCircuit(params.circuitId);
@@ -438,8 +354,8 @@ export class ProgressionStore {
     }
 
     let ghostSaved = false;
-    if (isNewPb && params.ghostFrames.length > 5) {
-      ghostSaved = this.saveGhost(params.circuitId, params.ghostFrames);
+    if (isNewPb && params.ghostFrames.length > 5 && params.ghostFrames[params.ghostFrames.length - 1]?.timeMs === finishMs) {
+      ghostSaved = this.saveGhost(params.circuitId, params.ghostFrames, params.player.vehicleId, params.weatherId);
     }
 
     // Update Local Leaderboard (sorted fastest first, keep top 15)
@@ -454,7 +370,7 @@ export class ProgressionStore {
     };
 
     const board = [...(this.profile.localLeaderboard[params.circuitId] ?? [])];
-    // Keep only the player's best entry per handle+vehicle or add new PB cleanly
+    // Keep only the player's best entry per local handle across vehicles
     const existingIdx = board.findIndex(
       (e) => e.isPlayer && e.handle === entry.handle,
     );
@@ -490,8 +406,14 @@ export class ProgressionStore {
     const fallback = createDefaultProfile();
     try {
       const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
-      if (!raw) return fallback;
-      const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+      const legacy = raw ? null : window.localStorage.getItem('brum-profile-v1');
+      if (!raw && !legacy) return fallback;
+      const parsed = JSON.parse(raw ?? legacy!) as Partial<PlayerProfile>;
+      if (legacy && parsed) {
+        parsed.bestTimesMs = {};
+        parsed.bestMedals = fallback.bestMedals;
+        parsed.localLeaderboard = fallback.localLeaderboard;
+      }
       if (!parsed || typeof parsed !== 'object') return fallback;
 
       const unlockedSet = new Set<VehicleId>([

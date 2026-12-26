@@ -1,4 +1,5 @@
 import './styles/brum.css';
+import { resolvePedals } from './engine/Pedals';
 import type { CircuitId, VehicleId, VehicleInput, WeatherId } from '@brum/shared';
 import type { RaceRuntimeState } from './contracts';
 import { AudioEngine } from './audio/AudioEngine';
@@ -48,6 +49,7 @@ class BrumApp {
     steerLeft: false,
     steerRight: false,
     hopHeld: false,
+    gas: false, brake: false,
     nitroHeld: false,
   };
   private pendingHop = false;
@@ -158,7 +160,7 @@ class BrumApp {
     this.activeWeatherId = weatherId;
 
     const profile = this.store.getProfile();
-    const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId) : null;
+    const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId, vehicleId, weatherId) : null;
 
     try {
       const state = await this.engine.setupPreview({
@@ -213,7 +215,7 @@ class BrumApp {
       this.clearPendingEdges();
 
       const profile = this.store.getProfile();
-      const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId) : null;
+      const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId, vehicleId, weatherId) : null;
 
       const curState = this.engine.getState();
       const curPlayer = curState ? curState.racers[curState.playerIndex] : null;
@@ -334,6 +336,7 @@ class BrumApp {
     this.lastFrameMs = performance.now();
     const tick = (nowMs: number) => {
       this.rafId = window.requestAnimationFrame(tick);
+      if (this.mode === 'menu' && nowMs - this.lastFrameMs < 32) return;
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
       this.lastFrameMs = nowMs;
       this.onFrame(dt);
@@ -416,6 +419,7 @@ class BrumApp {
             maxStuntCombo: this.raceMaxStuntCombo,
             itemHits: this.raceItemHits,
             spin360Takedowns: this.raceSpin360Takedowns,
+            weatherId: state.weatherId,
             ghostFrames: recordedGhost,
           });
           this.menu.showResults(state, outcome);
@@ -454,7 +458,6 @@ class BrumApp {
 
   private buildVehicleInput(): VehicleInput {
     const autoAccel = this.store.getProfile().settings.autoAccel;
-    const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
 
     const up = this.keys.has('KeyW') || this.keys.has('ArrowUp');
     const down = this.keys.has('KeyS') || this.keys.has('ArrowDown');
@@ -463,11 +466,8 @@ class BrumApp {
 
     const gp = this.readGamepadAxes();
 
-    let throttle = up ? 1 : gp.throttle;
-    const brake = down ? 1 : gp.brake;
-    if ((autoAccel || isTouchDevice) && brake < 0.2) {
-      throttle = Math.max(throttle, 1);
-    }
+    const { throttle, brake } = resolvePedals(autoAccel, up || this.touch.gas,
+      down || this.touch.brake, gp.throttle, gp.brake);
 
     let steer = 0;
     if (left) steer -= 1;
@@ -492,8 +492,8 @@ class BrumApp {
       nitroJustPressed: this.pendingNitro,
       spin360JustPressed: this.pendingSpin360,
       itemJustPressed: this.pendingItem,
-      itemBackward: down || gp.brake > 0.5,
-      airPitch: (up ? 1 : 0) - (down ? 1 : 0) || gp.airPitch,
+      itemBackward: brake > 0.5,
+      airPitch: (up || this.touch.gas ? 1 : 0) - (down || this.touch.brake ? 1 : 0) || gp.airPitch,
       airRoll: steer,
       resetJustPressed: this.pendingReset,
       seq: ++this.inputSeq,
@@ -512,7 +512,7 @@ class BrumApp {
     this.pendingReset = false;
   }
 
-  private handleTouchAction(action: 'hop' | 'nitro' | 'item' | 'horn' | 'pause'): void {
+  private handleTouchAction(action: 'hop' | 'nitro' | 'item' | 'horn' | 'reset' | 'pause'): void {
     this.audio.unlock();
     if (action === 'pause') {
       this.pauseRace();
@@ -522,6 +522,9 @@ class BrumApp {
 
     const now = performance.now();
     switch (action) {
+      case 'reset':
+        this.pendingReset = true;
+        break;
       case 'hop':
         this.pendingHop = true;
         if (now - this.lastSpaceTapMs <= 300) {

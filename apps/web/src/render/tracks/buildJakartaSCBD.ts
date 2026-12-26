@@ -356,18 +356,43 @@ function buildPacificPlace(shadowTint: string): THREE.Group {
   g.name = 'landmark-pacific-place';
 
   // Curved podium drum + foil mullions
-  const podiumGeom = new THREE.CylinderGeometry(16, 17, 16, 10, 1, false, 0, Math.PI * 1.25);
+  const podiumGeom = new THREE.CylinderGeometry(16, 17, 16, 40);
   podiumGeom.translate(0, 8, 0);
   const podium = createBakedToonMesh(podiumGeom, '#F0E4D2', shadowTint);
   addPaperCutEdge(podium, '#231D30', 0.42);
   g.add(podium);
 
   const atriumFoil = new THREE.Mesh(
-    new THREE.CylinderGeometry(16.3, 16.8, 11.5, 10, 1, false, 0.15, Math.PI * 0.95),
-    createPaperMaterial('#45B8C8', { foil: true, emissive: '#2B8E9C', emissiveIntensity: 0.25 }),
+    new THREE.CylinderGeometry(16.5, 17.1, 11.5, 36, 1, true, -1.35, 2.7),
+    createPaperMaterial('#CBE6EC', {
+      map: createSkyscraperFacadeTexture('#23576A', '#B9CFCC', 0.28, 3).map,
+      metalness: 0.46, roughness: 0.22, envMapIntensity: 1.1,
+    }),
   );
   atriumFoil.position.y = 8.4;
   g.add(atriumFoil);
+
+  // Radial bronze fins and floor reveals follow the curved mall frontage.
+  const trim = createPaperMaterial('#E6C899', { metalness: 0.5, roughness: 0.32 });
+  const fins = new THREE.InstancedMesh(new THREE.BoxGeometry(0.17, 11.7, 0.72), trim, 31);
+  const rib = new THREE.Object3D();
+  for (let i = 0; i < fins.count; i++) {
+    const a = (i - 15) * 0.088;
+    rib.rotation.set(-0.052, a, 0, 'YXZ');
+    rib.position.set(17 * Math.sin(a), 8.4, 17 * Math.cos(a));
+    rib.updateMatrix();
+    fins.setMatrixAt(i, rib.matrix);
+  }
+  g.add(fins);
+  for (const y of [3, 7, 11, 14.2]) {
+    const radius = 17.3 - (y - 3) * 0.052;
+    const ledge = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.24, 40), trim);
+    ledge.position.y = y;
+    g.add(ledge);
+  }
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(14, 0.44, 4), trim);
+  canopy.position.set(0, 4.5, 17.9);
+  g.add(canopy);
 
   // Twin Ritz-Carlton SCBD towers rising behind podium
   const towerL = buildFoilTower(15, 66, 15, '#EAE0CF', '#4BB5C9', shadowTint, 9);
@@ -407,7 +432,7 @@ function buildPacificPlace(shadowTint: string): THREE.Group {
       roughness: 0.6,
     }),
   );
-  sign.position.set(0, 14.5, 16.6);
+  sign.position.set(0, 14.5, 17.6);
   g.add(sign);
 
   return g;
@@ -801,7 +826,7 @@ function buildJPOPhinisi(halfWidth: number): THREE.Group {
 }
 
 /** S2: Indonesian Green RPPJ Highway Overhead Gantry */
-function buildRPPJGantry(halfWidth: number, mainTitle: string, subTitle: string): THREE.Group {
+function buildRPPJGantry(halfWidth: number, mainTitle: string, subTitle: string, busway = true): THREE.Group {
   const g = new THREE.Group();
   const spanHalf = halfWidth + 2.4;
   const beamY = 9.6;
@@ -838,7 +863,7 @@ function buildRPPJGantry(halfWidth: number, mainTitle: string, subTitle: string)
   g.add(plateMain);
 
   // Companion Blue Busway Plate on the left lane!
-  const blueTex = createSignTexture('← JALUR BUSWAY', 'KHUSUS TRANSJAKARTA', {
+  const blueTex = createSignTexture(busway ? '← JALUR BUSWAY' : 'SCBD', busway ? 'KHUSUS TRANSJAKARTA' : 'KAV. 52–53', {
     style: 'rppj-blue',
     width: 512,
     height: 192,
@@ -2334,7 +2359,17 @@ function buildInstancedSkyline(
   bands.instanceMatrix.needsUpdate = true;
   if (bands.instanceColor) bands.instanceColor.needsUpdate = true;
 
-  group.add(bodies, bands);
+  // Recessed mechanical floors break up the flat skyline in one draw call.
+  const crowns = new THREE.InstancedMesh(bodyGeom, bodyMat, count);
+  placements.forEach((p, i) => {
+    dummy.rotation.set(0, p.yaw, 0);
+    dummy.position.set(p.x, p.h - 0.45, p.z);
+    dummy.scale.set(p.w * (i % 2 ? 0.64 : 0.82), 2.4 + i % 6, p.d * 0.7);
+    dummy.updateMatrix();
+    crowns.setMatrixAt(i, dummy.matrix);
+    crowns.setColorAt(i, p.color.clone().multiplyScalar(0.64));
+  });
+  group.add(bodies, bands, crowns);
   return group;
 }
 
@@ -2542,6 +2577,11 @@ export function buildJakartaSCBD(circuit: CircuitDef, spline: TrackSpline): Worl
   root.add(equityTower);
   registerPopUp(equityTower, 'rise', 0.09);
 
+  const districtGate = buildRPPJGantry(spline.sample(102).halfWidth,
+    'SCBD  ·  JEND. SUDIRMAN  ↑', 'BURSA EFEK INDONESIA  ·  SEMANGGI', false);
+  placeOnSpline(districtGate, spline, 102, 0);
+  root.add(districtGate);
+
   // Nano Banana SCBD Tumbler / Latte / Padel Billboard!
   const scbdBillboard = buildNanoBananaBillboard(
     BILLBOARDS_JKT,
@@ -2568,7 +2608,7 @@ export function buildJakartaSCBD(circuit: CircuitDef, spline: TrackSpline): Worl
   registerPopUp(energyBldg, 'rise', 0.21);
 
   const ashta = buildAshtaDistrict8(shadowTint);
-  placeOnSpline(ashta, spline, 196, -28, -0.1, -Math.PI * 0.5);
+  placeOnSpline(ashta, spline, 2286, -29, -0.1, -Math.PI * 0.5);
   root.add(ashta);
   registerPopUp(ashta, 'rise', 0.26);
 
@@ -2577,8 +2617,8 @@ export function buildJakartaSCBD(circuit: CircuitDef, spline: TrackSpline): Worl
   // =========================================================================
   const rppjGantry = buildRPPJGantry(
     spline.sample(282).halfWidth,
-    'BUNDARAN HI ↑  ·  MONAS ↑',
-    'SCBD / SEMANGGI ↘  ·  JALUR BUSWAY ←',
+    'KARET  ·  DUKUH ATAS  ↑',
+    'JL. JEND. SUDIRMAN  ·  BUNDARAN HI',
   );
   placeOnSpline(rppjGantry, spline, 282, 0, 0, 0);
   root.add(rppjGantry);
@@ -2639,19 +2679,19 @@ export function buildJakartaSCBD(circuit: CircuitDef, spline: TrackSpline): Worl
 
   // Plaza Indonesia (outer northeast of Bundaran HI)
   const plazaIndo = buildFoilTower(24, 54, 18, '#EFE2CE', '#E5B454', shadowTint, 7);
-  placeOnSpline(plazaIndo, spline, 536, 36, -0.1, Math.PI * 0.5);
+  placeOnSpline(plazaIndo, spline, 642, 40, -0.1, Math.PI * 0.5);
   root.add(plazaIndo);
   registerPopUp(plazaIndo, 'rise', 0.44);
 
   // Grand Indonesia & Menara BCA (outer north apex behind fountain)
   const grandIndo = buildGrandIndonesiaBCA(shadowTint);
-  placeOnSpline(grandIndo, spline, 612, 38, -0.1, Math.PI * 0.5);
+  placeOnSpline(grandIndo, spline, 736, 46, -0.1, Math.PI * 0.5);
   root.add(grandIndo);
   registerPopUp(grandIndo, 'rise', 0.46);
 
   // Hotel Indonesia Kempinski (outer southwest sweeping curve!)
   const kempinski = buildHotelKempinski(shadowTint);
-  placeOnSpline(kempinski, spline, 682, 34, -0.1, Math.PI * 0.5);
+  placeOnSpline(kempinski, spline, 689, 36, -0.1, Math.PI * 0.5);
   root.add(kempinski);
   registerPopUp(kempinski, 'rise', 0.48);
 
@@ -2681,8 +2721,8 @@ export function buildJakartaSCBD(circuit: CircuitDef, spline: TrackSpline): Worl
   // Green Jalur Sepeda overhead sign
   const sepedaGantry = buildRPPJGantry(
     spline.sample(906).halfWidth,
-    'JALUR SEPEDA TURBO →',
-    'SIMPANG SUSUN SEMANGGI ↑ · SENAYAN ↑',
+    'SEMANGGI  ·  SENAYAN  ↑',
+    'JL. JEND. SUDIRMAN  ·  GBK',
   );
   placeOnSpline(sepedaGantry, spline, 906, 0, 0, 0);
   root.add(sepedaGantry);
@@ -2731,7 +2771,7 @@ export function buildJakartaSCBD(circuit: CircuitDef, spline: TrackSpline): Worl
   registerPopUp(gbkStadium, 'rise', 0.58);
 
   const fxSudirman = buildFxSudirman(shadowTint);
-  placeOnSpline(fxSudirman, spline, 1554, -26, -0.1, -Math.PI * 0.5);
+  placeOnSpline(fxSudirman, spline, 1580, 28, -0.1, Math.PI * 0.5);
   root.add(fxSudirman);
   registerPopUp(fxSudirman, 'rise', 0.61);
 

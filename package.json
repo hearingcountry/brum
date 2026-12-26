@@ -10,6 +10,9 @@
     "dev": "npm run dev --workspace=@brum/web",
     "build": "npm run build --workspace=@brum/shared && npm run build --workspace=@brum/web",
     "typecheck": "npm run typecheck --workspace=@brum/shared && npm run typecheck --workspace=@brum/web && npm run typecheck --workspace=@brum/worker",
-    "dev:worker": "npm run dev --workspace=@brum/worker"
+    "dev:worker": "npm run dev --workspace=@brum/worker",
+    "test": "node --test tests/regression.cjs",
+    "roadmap": "node scripts/roadmap.mjs",
+    "roadmap:sync": "node scripts/roadmap.mjs --sync"
   }
 }

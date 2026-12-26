@@ -244,10 +244,10 @@ export class HudCanvas {
     // 13. Motorsport Start Lights (3-2-1-GASPOL!) & Finish Ribbon
     if (state.phase === 'countdown') {
       this.drawCountdownLights(ctx, state, player, w, h);
-    } else if (this.goBannerTimer > 0) {
-      this.drawGoLights(ctx, state.circuit.id, w, h, this.goBannerTimer / 1.15);
     } else if (state.phase === 'finished') {
       this.drawFinishBanner(ctx, player, w, h);
+    } else if (state.phase === 'racing' && state.raceTimeMs < 1150 && this.goBannerTimer > 0) {
+      this.drawGoLights(ctx, state.circuit.id, w, h, this.goBannerTimer / 1.15);
     }
   }
 
@@ -561,7 +561,7 @@ export class HudCanvas {
     ctx.textBaseline = 'middle';
     ctx.font = `700 ${compact ? 15 : 18}px ${FONT_MONO}`;
     ctx.fillStyle = TEXT_WHITE;
-    ctx.fillText(formatRaceTime(state.raceTimeMs), x + clockW * 0.5, y + pillH * 0.52);
+    ctx.fillText(formatRaceTime(player.finished ? player.finishTimeMs : state.raceTimeMs), x + clockW * 0.5, y + pillH * 0.52);
 
     // Divider before Pause button
     const pauseX = x + clockW;
@@ -691,6 +691,21 @@ export class HudCanvas {
     ctx.lineWidth = compact ? 2.6 : 3.4;
     ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
     ctx.stroke();
+
+    // Trace the current sector on the same spline as the vehicles.
+    const segment = state.circuit.sectors[player.sectorIndex];
+    if (segment && !player.finished) {
+      ctx.beginPath();
+      for (let i = 0; i <= 24; i++) {
+        const { pos } = state.spline.sample(segment.sStart + (segment.sEnd - segment.sStart) * i / 24);
+        const pt = toMap(pos.x, pos.z);
+        if (i === 0) ctx.moveTo(pt.mx, pt.my);
+        else ctx.lineTo(pt.mx, pt.my);
+      }
+      ctx.strokeStyle = GOLD;
+      ctx.lineWidth = compact ? 3 : 4;
+      ctx.stroke();
+    }
 
     // Start/Finish marker dot
     const sp = toMap(cache.startPoint.x, cache.startPoint.z);

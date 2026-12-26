@@ -233,6 +233,7 @@ export class TrafficAndPropsManager {
     for (let i = 0; i < this.destructibles.length; i++) {
       const prop = this.destructibles[i]!;
       if (!prop.intact) continue;
+      if (Math.abs(prop.pos.y - center.y) > 3.5) continue;
       const dx = prop.pos.x - center.x;
       const dz = prop.pos.z - center.z;
       if (dx * dx + dz * dz <= rSq) {

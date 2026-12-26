@@ -1,0 +1,244 @@
+import * as THREE from 'three';
+import type { CircuitDef, TrackSpline } from '@brum/shared';
+import type { WorldTrackBuild } from '../../contracts';
+import { buildTrackRoadMesh, placeOnSpline } from './trackGeometry';
+import { createColonialFacadeTexture, createSkyscraperFacadeTexture, createSignTexture, isSharedTexture } from '../materials/paperMaterials';
+import jakarta from './jkt-city';
+import surabaya from './sby-city';
+
+type Ring = [number, number][];
+type City = {
+  buildings: [number, Ring, string][];
+  roads: [number, Ring][];
+  green: [number, Ring][];
+};
+
+// Batch by surface, never by building. Coordinates are local east / south metres.
+class Batch {
+  xyz: number[] = [];
+  uv: number[] = [];
+  point([x,z]: [number,number], y: number, u = 0, v = 0) {
+    this.xyz.push(x,y,z);
+    this.uv.push(u,v);
+  }
+  fill(ring: Ring, y: number) {
+    const points = ring.map(([x,z]) => new THREE.Vector2(x,z));
+    for (const face of THREE.ShapeUtils.triangulateShape(points, [])) {
+      for (const index of face.reverse()) this.point(ring[index]!, y);
+    }
+  }
+  add(root: THREE.Group, material: THREE.MeshStandardMaterial) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.xyz, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    geo.computeVertexNormals();
+    material.side = THREE.DoubleSide;
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.receiveShadow = true;
+    mesh.castShadow = !!material.map;
+    root.add(mesh);
+  }
+}
+
+export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): WorldTrackBuild {
+  const root = new THREE.Group();
+  const j = circuit.cityId === 'jakarta';
+  const city = (j ? jakarta : surabaya) as unknown as City;
+  root.add(buildTrackRoadMesh(circuit, spline).group);
+  const solid = (color: string) => new THREE.MeshStandardMaterial({ color });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000,4000), solid(j ? '#718479' : '#aca390'));
+  ground.rotation.x = -Math.PI/2;
+  ground.position.y = -0.42;
+  root.add(ground);
+  const park = new Batch(), water = new Batch(), streets = new Batch();
+  for (const [wet, ring] of city.green) (wet ? water : park).fill(ring, wet ? -0.32 : -0.36);
+  park.add(root,solid('#527849'));
+  water.add(root,solid('#437987'));
+  for (const [width,path] of city.roads) {
+    for (let i=1; i<path.length; i++) {
+      const [x,z]=path[i-1]!, [a,b]=path[i]!;
+      const scale=width/2/(Math.hypot(a-x,b-z)||1);
+      const dx=(b-z)*scale, dz=(x-a)*scale;
+      streets.fill([[x+dx,z+dz],[a+dx,b+dz],[a-dx,b-dz],[x-dx,z-dz]], -0.25);
+    }
+  }
+  streets.add(root,solid('#565b5f'));
+  const walls = [new Batch(),new Batch(),new Batch(),new Batch()];
+  const roofs = [new Batch(),new Batch()];
+  const finishes = [
+    createSkyscraperFacadeTexture('#39617A','#92ADBE',0.2,2),
+    createSkyscraperFacadeTexture('#274F5A','#CDB794',0.18,4),
+    createColonialFacadeTexture('#F3E3CD','#284937',2),
+    createColonialFacadeTexture('#D7BA98','#50413C',3),
+  ];
+  // Sample a sparse spatial index once. Only detail frontages visible from the road.
+  const cells = new Map<string, THREE.Vector2[]>();
+  for (let i = 0; i < spline.length; i += 12) {
+    const {pos} = spline.sample(i);
+    const key = Math.floor(pos.x / 48) + ',' + Math.floor(pos.z / 48);
+    const points = cells.get(key) ?? [];
+    points.push(new THREE.Vector2(pos.x, pos.z));
+    cells.set(key, points);
+  }
+  const details: [THREE.Matrix4, string][] = [];
+  const fixture = new THREE.Object3D();
+  function frontage(a: [number,number], b: [number,number], h: number, id: number, tower: boolean) {
+    const x = (a[0]+b[0])/2, z = (a[1]+b[1])/2;
+    const width = Math.hypot(b[0]-a[0],b[1]-a[1]);
+    if (width < 4 || h < 4) return;
+    const tx = (b[0]-a[0])/width, tz = (b[1]-a[1])/width;
+    let distance = 46, side = 0;
+    for (let i=-1;i<=1;i++) for (let k=-1;k<=1;k++) {
+      const key = (Math.floor(x/48)+i)+','+(Math.floor(z/48)+k);
+      for (const point of cells.get(key) ?? []) {
+        const dx=point.x-x, dz=point.y-z, d=Math.hypot(dx,dz);
+        const normal=dx*tz-dz*tx;
+        if (d<distance && Math.abs(normal)>d*0.72) {
+          distance=d; side=Math.sign(normal);
+        }
+      }
+    }
+    if (!side) return;
+    fixture.rotation.y = Math.atan2(-tz,tx);
+    const box = (u:number,y:number,offset:number,w:number,height:number,depth:number,color:string) => {
+      fixture.position.set(x+tx*u+tz*offset*side,y,z+tz*u-tx*offset*side);
+      fixture.scale.set(w,height,depth);
+      fixture.updateMatrix();
+      details.push([fixture.matrix.clone(),color]);
+    };
+    const accent = tower ? '#b4c6cc' : '#f5e3be';
+    // Recessed glazing, piers and projecting rain canopies.
+    box(0,1.74,0.06,width,3.52,0.12,tower?'#183e50':'#48382e');
+    const bays = Math.ceil(width/(tower?3.8:3));
+    for(let i=0;i<=bays;i++){
+      const u=width*(i/bays-0.5);
+      box(u,1.87,0.19,tower?0.16:0.32,3.74,0.36,accent);
+      if(i<bays) box(u+width/bays/2,2.95,0.14,width/bays-0.28,0.38,0.1,'#f4bc76');
+    }
+    box(0,3.77,0.78,width,0.26,1.65,tower?'#405569':['#994936','#325b51','#b78338'][id%3]!);
+    box(0,h,0.12,width,0.38,0.48,accent);
+    if(tower){
+      for(let level=12;level<h-3;level+=15) box(0,level,0.08,width,0.46,0.34,'#738d99');
+      if(h>30) for(const u of [-0.48,0.48]) box(width*u,h/2+2,0.17,0.42,h-4,0.42,accent);
+    } else {
+      box(0,h-0.62,0.18,width,0.16,0.46,accent);
+      box(0,h+0.45,0,width*0.45,0.92,0.62,accent);
+    }
+  }
+  const landmarks = /^(Pacific Place Mall|Equity Tower|Bursa Efek Jakarta|Gedung Artha Graha|Pacific Century Place|Tunjungan Hotel|Gedung Grahadi|Museum Surabaya|Balai Pemuda|Pasar Tunjungan|DoubleTree)/;
+  city.buildings.forEach(([height,ring,name],id) => {
+    // Attach a sign to an actual long facade facing the closest racing street.
+    if (landmarks.test(name)) {
+      let best = Infinity;
+      let face: { x:number; z:number; yaw:number; width:number } | undefined;
+      ring.forEach(([x,z],i)=>{
+        const [bx,bz]=ring[(i+1)%ring.length]!;
+        const width=Math.hypot(bx-x,bz-z);
+        if(width<6)return;
+        const mx=(x+bx)/2, mz=(z+bz)/2;
+        for(const {pos} of spline.samples){
+          const dx=pos.x-mx,dz=pos.z-mz;
+          const distance=Math.hypot(dx,dz);
+          if(distance>=best)continue;
+          const facing=((bz-z)*dx-(bx-x)*dz)/width;
+          if(Math.abs(facing)<distance*0.85)continue;
+          best=distance;
+          const sign=Math.sign(facing);
+          face={x:mx,z:mz,yaw:Math.atan2(sign*(bz-z),sign*(x-bx)),width:Math.min(16,width*0.92)};
+        }
+      });
+      if(face){
+        const title=name.startsWith('Museum Surabaya')?'SIOLA':name.split(' (')[0]!;
+        const map=createSignTexture(title.toUpperCase(),circuit.city.toUpperCase(),{
+          style:'heritage',bg:'#172736',fg:'#fff4da',width:768,height:144});
+        const board=new THREE.Mesh(new THREE.PlaneGeometry(face.width,face.width*144/768),new THREE.MeshBasicMaterial({map}));
+        board.rotation.y=face.yaw;
+        board.position.set(face.x+0.2*Math.sin(face.yaw),Math.min(9,height-1.7),face.z+0.2*Math.cos(face.yaw));
+        root.add(board);
+      }
+    }
+    const tower=height>=24 || j;
+    const wall=walls[(tower?0:2)+id%2]!;
+    roofs[tower?0:1]!.fill(ring,height);
+    for(let i=0;i<ring.length;i++){
+      const a=ring[i]!, b=ring[(i+1)%ring.length]!;
+      frontage(a,b,height,id,tower);
+      const u=Math.hypot(a[0]-b[0],a[1]-b[1])/(tower?24:14);
+      const v=height/(tower?42:10);
+      wall.point(a,-0.5); wall.point(b,-0.5,u); wall.point(b,height,u,v);
+      wall.point(a,-0.5); wall.point(b,height,u,v); wall.point(a,height,0,v);
+    }
+  });
+  const architecture = new THREE.InstancedMesh(new THREE.BoxGeometry(),solid('#ffffff'),details.length);
+  details.forEach(([matrix,color],i)=>{
+    architecture.setMatrixAt(i,matrix);
+    architecture.setColorAt(i,new THREE.Color(color));
+  });
+  architecture.receiveShadow=true;
+  root.add(architecture);
+  walls.forEach((wall,i)=>{
+    const {map,emissiveMap}=finishes[i]!;
+    wall.add(root,new THREE.MeshStandardMaterial({map,emissiveMap,emissive:0xffdb9a,
+      emissiveIntensity:0.38,roughness:i<2?0.32:0.78,metalness:i<2?0.22:0}));
+  });
+  roofs[0]!.add(root,solid('#899196'));
+  roofs[1]!.add(root,solid('#a65d48'));
+
+  // Verge furniture follows actual chainage, independently of the map origin.
+  const count=Math.floor(spline.length/25);
+  const dummy=new THREE.Object3D();
+  // Multi-lobed crowns, staggered on opposite verges. All instances are deterministic.
+  const foliage = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),solid('#ffffff'),count*10);
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14,0.24,4.6,7),solid('#62513d'),count*2);
+  const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.065,0.14,6.4,7),solid('#34414a'),count*2);
+  const lamp = new THREE.MeshStandardMaterial({color:0xffebbc,emissive:0xffc579,emissiveIntensity:1.6});
+  const lights = new THREE.InstancedMesh(j ? new THREE.BoxGeometry(.42,.2,1.3) : new THREE.SphereGeometry(.36,10,8), lamp,count*2);
+  const palette = ['#254b39','#41693e','#648345','#537143','#2d5945'];
+  for(let i=0;i<count*2;i++){
+    const side = i%2 ? 1 : -1;
+    const s = (i+.5)*spline.length/(2*count);
+    dummy.scale.setScalar(1);
+    placeOnSpline(dummy,spline,s,side*9.15,3.2);
+    dummy.updateMatrix(); poles.setMatrixAt(i,dummy.matrix);
+    dummy.position.y+=3.2; dummy.updateMatrix(); lights.setMatrixAt(i,dummy.matrix);
+    const size=0.85+0.36*Math.sin(i*17.3)**2;
+    placeOnSpline(dummy,spline,s+10,side*9.8,2.13);
+    dummy.updateMatrix(); trunks.setMatrixAt(i,dummy.matrix);
+    const origin=dummy.position.clone();
+    for(let k=0;k<5;k++){
+      const angle=i*2.39+k*1.57;
+      const radius=k===4?0:size*1.2;
+      dummy.position.copy(origin).add(new THREE.Vector3(radius*Math.cos(angle),2.5+(k===4?1.35:0.38*Math.sin(angle)),radius*Math.sin(angle)));
+      dummy.rotation.set(0.13,angle,0.17);
+      dummy.scale.set(1.65*size,1.18*size,1.53*size);
+      dummy.updateMatrix();
+      foliage.setMatrixAt(i*5+k,dummy.matrix);
+      foliage.setColorAt(i*5+k,new THREE.Color(!j && i%6===0 ? ['#cc7c97','#edacc0','#df8c99'][k%3]! : palette[(i+k)%5]!));
+    }
+  }
+  foliage.castShadow=true;
+  foliage.receiveShadow=true;
+  root.add(foliage,trunks,poles,lights);
+  for(const sector of circuit.sectors){
+    const s=sector.sStart+36;
+    const sign=createSignTexture(sector.name.toUpperCase(),circuit.city.toUpperCase(),{style:'rppj-green',width:512,height:144});
+    const board=new THREE.Mesh(new THREE.PlaneGeometry(7,1.9),new THREE.MeshBasicMaterial({map:sign}));
+    const pole=new THREE.Mesh(new THREE.CylinderGeometry(.1,.14,6.3,8),solid('#626d71'));
+    placeOnSpline(board,spline,s,-5.2,6.5,Math.PI);
+    placeOnSpline(pole,spline,s,-8.5,3.15);
+    root.add(board,pole);
+  }
+  return {root,popUpPieces:[],update(_dt,_elapsed,_s,_pos,weather){
+    lamp.emissiveIntensity=weather==='heat42'?0.22:1.6;
+  },dispose(){
+    root.traverse(obj=>{
+      if(!(obj instanceof THREE.Mesh))return;
+      if(obj instanceof THREE.InstancedMesh)obj.dispose();
+      obj.geometry.dispose();
+      for(const m of [obj.material].flat()){
+        for(const t of [m.map,m.emissiveMap,m.bumpMap]) if(t&&!isSharedTexture(t))t.dispose();
+        m.dispose();
+      }
+    });
+  }};
+}

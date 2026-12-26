@@ -859,6 +859,25 @@ export function buildSurabayaTunjungan(
     awning.rotation.x = 0.28;
     g.add(awning);
 
+    // Raised horizontal stucco bands, framed shop bays and a stepped roofline.
+    const trim = new THREE.InstancedMesh(res.trackGeo(new THREE.BoxGeometry(1, 1, 1)), matCreamBright, 9);
+    const detail = new THREE.Object3D();
+    const strip = (index: number, x: number, y: number, w: number, h: number, z: number) => {
+      detail.scale.set(w, h, 0.32);
+      detail.position.set(x, y, z);
+      detail.updateMatrix();
+      trim.setMatrixAt(index, detail.matrix);
+    };
+    const front = depth / 2;
+    strip(0, 0, height, width + 0.3, 0.38, front);
+    strip(1, 0, height - 0.57, width, 0.14, front);
+    strip(2, 0, height + 1.78, width * 0.49, 0.24, front);
+    strip(3, 0, 4.08, width, 0.26, front);
+    for (let k = 0; k < 5; k++) {
+      strip(4 + k, (k - 2) * width * 0.2, 1.9, 0.12, 2.55, front - 1.47);
+    }
+    g.add(trim);
+
     // Stepped Art Deco parapet gable + hipped terracotta roof behind it
     const gable = makeToonBox(width * 0.46, 1.8, 0.7, wallColor, true);
     gable.position.set(0, height + 0.9, depth * 0.5 - 0.3);
@@ -1139,6 +1158,25 @@ export function buildSurabayaTunjungan(
       majapahit.add(wingRoof);
     }
 
+    // Deep veranda shadows and slender rails along both hotel wings.
+    const railing = new THREE.InstancedMesh(res.trackGeo(new THREE.BoxGeometry(1, 1, 1)), matSageShutter, 86);
+    const bar = new THREE.Object3D();
+    for (let side = 0; side < 2; side++) {
+      const x = side === 0 ? -17.5 : 17.5;
+      for (let i = 0; i < 43; i++) {
+        if (i < 41) {
+          bar.scale.set(0.075, 1.05, 0.09);
+          bar.position.set(x - 10 + i / 2, 6.52, 5.8);
+        } else {
+          bar.scale.set(20.4, 0.105, 0.14);
+          bar.position.set(x, i === 41 ? 6.1 : 7.05, 5.8);
+        }
+        bar.updateMatrix();
+        railing.setMatrixAt(side * 43 + i, bar.matrix);
+      }
+    }
+    majapahit.add(railing);
+
     // Grand Central Turret Pavilion (historic Yamato / Oranje Hotel flag tower!)
     const centerBlock = makeToonBox(14.5, 13.5, 15, PAL.creamBright, true);
     centerBlock.position.set(0, 7.15, -1.5);
@@ -1227,7 +1265,7 @@ export function buildSurabayaTunjungan(
     // S1->S2 Directional Green RPPJ Gantry at s = 262
     const rppjS1 = buildRppjGantry(
       '↑ TUNJUNGAN PLAZA  ·  EMBONG MALANG',
-      '← GRAHADI · ALUN-ALUN   |   BAMBU RUNCING →',
+      'JL. GUBERNUR SURYO  ·  GRAHADI  ←',
       (spline.sample(262).halfWidth + 2.8) * 2,
       7.8,
       'rppj-green',
@@ -3209,7 +3247,7 @@ export function buildSurabayaTunjungan(
     // Iconic Green RPPJ Overhead Sign right before Siola Final Leap (s = 2280)!
     const rppjFinal = buildRppjGantry(
       '↑ TUNJUNGAN  ·  SIOLA  ·  FINISH',
-      '← GUBERNUR SURYO   |   MUSEUM SURABAYA →',
+      'JL. TUNJUNGAN  ·  HOTEL MAJAPAHIT',
       (spline.sample(2280).halfWidth + 2.8) * 2,
       7.8,
       'rppj-green',
@@ -3614,7 +3652,8 @@ export function buildSurabayaTunjungan(
       else if (p.s > 1365) p.s = 1245;
 
       const swayLat = p.lateralX + Math.sin(elapsedSec * p.swayFreq + p.phase) * p.swayAmp;
-      const fallY = ((p.baseY - elapsedSec * 0.75 + 10) % 9.5) + 0.6;
+      // JS remainder becomes negative after the first descent.
+      const fallY = (((p.baseY - elapsedSec * 0.75 + 10) % 9.5 + 9.5) % 9.5) + 0.6;
 
       // Check player proximity for exciting swirling slipstream blossom gust!
       const dx = p.worldPos.x - playerPos.x;

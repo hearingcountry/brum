@@ -4,6 +4,8 @@
 
 # 🛺 BRUM
 
+[Lintasan geografis aktif dan sumber data](scripts/geo/README.md) · © OpenStreetMap contributors. Deskripsi rute arcade lama di bawah adalah arsip desain.
+
 **Balapan Jalanan 3D Browser Khas Indonesia — Jakarta SCBD × Surabaya Tunjungan**
 
 *Perpaduan **Rumble Racing** (aerial stunts & chaos) × **Crash Team Racing (CTR)** (3-stage power-slide drift & Blue Fire) × **Asphalt** (3-tier Nitro, barrel rolls & 360 takedowns) dalam balutan gaya visual **Comic Pop-Up Diorama** 60 FPS di browser.*
@@ -153,7 +155,7 @@ Mendukung **Keyboard**, **Gamepad**, dan **Mobile Touch Controls** (otomatis tam
 
 | Aksi | Keyboard | Catatan |
 | :--- | :--- | :--- |
-| Gas / Rem & Mundur | `W` / `S` atau `↑` / `↓` | Tersedia toggle **Auto-Accel** di menu Pause |
+| Gas / Rem & Mundur | `W` / `S` atau `↑` / `↓` | Tombol GAS dan REM di HP. REM mengalahkan Auto-Gas. RESET mengembalikan kendaraan ke trek. |
 | Belok / Stunt Udara | `A` / `D` atau `←` / `→` | Di udara: tahan `Space` + `WASD` untuk flip/roll |
 | Hop / CTR Drift / 360 Spin | `Space` | Tap = Hop · Hold + Belok = Drift · **2× Tap** = 360 Spin |
 | Drift Boost / 3-Tier Nitro | `Shift` | Saat Drift = CTR Boost · Normal = Nitro (**2× penuh = Shockwave**) |
@@ -244,7 +246,9 @@ Browser Client ── HTTPS REST (Hono) ──▶ Cloudflare Worker
 * `drivers` — Profil pembalap (guest / X OAuth), `home_city`, koin `Rp`, XP, kendaraan aktif.
 * `race_sessions` — Nonce sesi anti-cheat server-side (`/api/runs/start` → `/api/runs/finish`).
 * `time_trial_runs` — Audit seluruh run Time Trial, split 9 sektor, `max_speed_kmh`, medali, & `ghost_r2_key`.
-* `leaderboard_best` — Materialized personal-best per `(circuit_id, driver_id)` dengan composite index `(circuit_id, lap_ms ASC, updated_at ASC)` untuk query Top 100 instan.
+* `event_bests` — Peringkat berdasarkan total waktu per sirkuit, kendaraan, dan cuaca. Tabel lama `leaderboard_best` dipertahankan sebagai arsip.
+  Terapkan [migrasi 0002](apps/worker/migrations/0002_event_bests.sql) sebelum memperbarui Worker. Migrasi juga memasang trigger klaim sesi di transaksi hasil. Kirim `lapTimesMs` berupa array milidetik bulat untuk seluruh lap saat finish. Nilai tunggal tidak lagi diterima. Respons `lapMs` berarti lap tercepat dan `totalMs` berarti durasi lomba. GET leaderboard menerima `vehicleId` dan `weatherId` dengan default `bajaj-turbo` dan `dusk`.
+  Tes regresi lokal memakai `npm test` pada Node 24. Rekaman ghost lokal lama tanpa metadata tidak diputar. Waktu terbaik dan progres tetap disimpan.
 * `mp_matches` & `mp_match_results` — Riwayat pertandingan multiplayer, placement, takedown, & MMR delta.
 * `driver_unlocks` — Inventaris garasi (kendaraan, livery, klakson).
 * `city_war_totals` — Skor kumulatif musiman **Jakarta vs Surabaya**.

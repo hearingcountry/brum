@@ -1060,7 +1060,7 @@ export class VehicleController {
         aux.fountainCountedThisJump = true;
         if (state.isPlayer) {
           ctx.emitAudio({ kind: 'stunt-trick', intensity: 1.0, pitch: 1.0 });
-          ctx.emitCallout('LOMPATI BUNDARAN HI!!', 'AIRTIME JAKARTA LEGEND!', '#00E5FF', 1750, 1.28);
+          ctx.emitCallout('TERBANG DI SCBD!', 'AIRTIME JAKARTA LEGEND!', '#00E5FF', 1750, 1.28);
           ctx.triggerSlowMo(0.62, 220);
         }
       } else if (ramp.kind === 'mega' && state.isPlayer) {
@@ -1304,15 +1304,17 @@ export class VehicleController {
       // Lap completion detection
       const lapTargetDist = state.lap * spline.length;
       if (state.lapProgress >= lapTargetDist) {
-        const lapTimeMs = Math.max(1000, Math.round(ctx.raceTimeMs - state.currentLapStartMs));
+        // Round crossings once so split times telescope to the exact result.
+        const crossingMs = Math.round(ctx.raceTimeMs);
+        const lapTimeMs = crossingMs - state.currentLapStartMs;
         state.lapTimesMs.push(lapTimeMs);
-        state.currentLapStartMs = ctx.raceTimeMs;
+        state.currentLapStartMs = crossingMs;
         const completedLap = state.lap;
         state.lap += 1;
 
         if (state.lap > ctx.totalLaps) {
           state.finished = true;
-          state.finishTimeMs = Math.round(ctx.raceTimeMs);
+          state.finishTimeMs = crossingMs;
           ctx.onRacerFinish(state);
         } else {
           ctx.onLapComplete(state, completedLap, lapTimeMs);

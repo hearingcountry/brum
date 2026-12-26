@@ -1599,7 +1599,7 @@ export function buildTrackRoadMesh(
   const group = new THREE.Group();
   group.name = `track-road-root-${circuit.id}`;
 
-  const segments = 480;
+  const segments = Math.max(480, Math.ceil(spline.length / 3));
 
   // 1. Continuous 3D Road Deck Ribbon (asphalt, Busway BRT, cobblestone, bridge, tunnel)
   const roadMesh = buildRoadDeckAndGroups(circuit, spline, segments);

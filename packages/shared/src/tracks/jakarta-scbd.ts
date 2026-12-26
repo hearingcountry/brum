@@ -1,3 +1,4 @@
+import { geographicCircuit } from './geographic.js';
 import type { CircuitDef, TrackControlPoint } from '../types.js';
 
 /**
@@ -60,7 +61,7 @@ const CONTROL_POINTS: TrackControlPoint[] = [
   { x: 0, y: 0.2, z: 62, halfWidth: 11.2, bank: 0.0, surface: 'asphalt' }, // ASHTA valet mega-jump
 ];
 
-export const JAKARTA_SCBD_CIRCUIT: CircuitDef = {
+export const JAKARTA_SCBD_CIRCUIT: CircuitDef = geographicCircuit({
   id: 'jakarta-scbd',
   name: 'SCBD – Sudirman – HI – Blok M',
   city: 'Jakarta',
@@ -73,15 +74,15 @@ export const JAKARTA_SCBD_CIRCUIT: CircuitDef = {
   sectors: [
     {
       index: 0,
-      name: 'SCBD Corporate Canyon',
-      subtitle: 'Pacific Place · Equity Tower · IDX · ASHTA',
+      name: 'SCBD · Bursa Efek',
+      subtitle: 'Pacific Place · Equity Tower · IDX · The Energy',
       sStart: 0,
       sEnd: 225,
       landmark: 'Pacific Place & Equity Tower',
     },
     {
       index: 1,
-      name: 'Sudirman Northbound & JPO Phinisi',
+      name: 'Jl. Sudirman · Karet',
       subtitle: 'Jalur Busway TransJakarta · JPO Phinisi Oranye',
       sStart: 225,
       sEnd: 480,
@@ -89,7 +90,7 @@ export const JAKARTA_SCBD_CIRCUIT: CircuitDef = {
     },
     {
       index: 2,
-      name: 'Bundaran HI Fountain Bowl',
+      name: 'Bundaran HI',
       subtitle: 'Halte Astra · Patung Selamat Datang · Kempinski',
       sStart: 480,
       sEnd: 745,
@@ -97,7 +98,7 @@ export const JAKARTA_SCBD_CIRCUIT: CircuitDef = {
     },
     {
       index: 3,
-      name: 'Sudirman Southbound Slalom',
+      name: 'Dukuh Atas · Setiabudi',
       subtitle: 'Jalur Sepeda Boost · Kanopi MRT · RPPJ Hijau',
       sStart: 745,
       sEnd: 995,
@@ -105,7 +106,7 @@ export const JAKARTA_SCBD_CIRCUIT: CircuitDef = {
     },
     {
       index: 4,
-      name: 'Simpang Susun Semanggi RGB',
+      name: 'Simpang Semanggi',
       subtitle: 'Flyover +9.4m LED RGBW · Sky-Loop Barrel Roll',
       sStart: 995,
       sEnd: 1415,
@@ -113,7 +114,7 @@ export const JAKARTA_SCBD_CIRCUIT: CircuitDef = {
     },
     {
       index: 5,
-      name: 'Senayan / GBK & Pizza Man',
+      name: 'Senayan · GBK',
       subtitle: 'Stadion Utama GBK · fX Sudirman · Patung Pemuda',
       sStart: 1415,
       sEnd: 1685,
@@ -121,7 +122,7 @@ export const JAKARTA_SCBD_CIRCUIT: CircuitDef = {
     },
     {
       index: 6,
-      name: 'MRT Portal & CSW Glowing Disc',
+      name: 'ASEAN · CSW',
       subtitle: 'Terowongan MRT Sisingamangaraja · Skybridge CSW',
       sStart: 1685,
       sEnd: 1885,
@@ -129,7 +130,7 @@ export const JAKARTA_SCBD_CIRCUIT: CircuitDef = {
     },
     {
       index: 7,
-      name: 'Blok M Neon Gauntlet',
+      name: 'Blok M · Melawai',
       subtitle: 'M Bloc Space · Little Tokyo Melawai · Gultik Mahakam',
       sStart: 1885,
       sEnd: 2095,
@@ -137,7 +138,7 @@ export const JAKARTA_SCBD_CIRCUIT: CircuitDef = {
     },
     {
       index: 8,
-      name: 'Senopati / District 8 Final Dash',
+      name: 'Senopati · District 8',
       subtitle: 'Treasury Tower · ASHTA Valet Mega-Jump',
       sStart: 2095,
       sEnd: 2331,
@@ -308,4 +309,4 @@ export const JAKARTA_SCBD_CIRCUIT: CircuitDef = {
   },
   cardImage: '/assets/art/card-jakarta.jpg',
   skyImage: '/assets/art/sky-jakarta.jpg',
-};
+});

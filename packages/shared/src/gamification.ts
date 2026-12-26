@@ -85,8 +85,8 @@ export const DAILY_MISSIONS: readonly DailyMissionDef[] = [
   },
   {
     id: 'lompati-bundaran-hi',
-    title: 'LOMPATI BUNDARAN HI',
-    description: 'Melompat lewat air mancur Bundaran HI di sirkuit Jakarta SCBD.',
+    title: 'TERBANG DI SCBD',
+    description: 'Ambil ramp di tikungan Northway menuju Southway.',
     icon: '⛲',
     rewardCoins: 200,
     rewardXp: 140,
@@ -104,8 +104,8 @@ export const DAILY_MISSIONS: readonly DailyMissionDef[] = [
   },
   {
     id: 'terobos-busway',
-    title: 'TEROBOS BUSWAY',
-    description: 'Ngebut di jalur Busway Sudirman minimal 4 detik dalam 1 balapan.',
+    title: 'JALUR KIRI NORTHWAY',
+    description: 'Bertahan di jalur kiri Northway selama 4 detik di atas 50 km/jam.',
     icon: '🚌',
     rewardCoins: 170,
     rewardXp: 120,

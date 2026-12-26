@@ -575,7 +575,7 @@ export class RaceEngine {
           const other = st.racers[j]!;
           const dx = other.pos.x - r.pos.x;
           const dz = other.pos.z - r.pos.z;
-          if (dx * dx + dz * dz < nearbyRacerSq) {
+          if (Math.abs(other.pos.y - r.pos.y) <= 2.4 && dx * dx + dz * dz < nearbyRacerSq) {
             hasNearbyRacer = true;
             break;
           }

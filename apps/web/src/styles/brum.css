@@ -1987,3 +1987,18 @@ body,
     padding: 14px 16px;
   }
 }
+
+.touch-reset {
+  position: absolute;
+  pointer-events: auto;
+  left: 14px;
+  bottom: 102px;
+}
+.touch-right-pad [data-touch="gas"] { background: #156348; grid-area: 3 / 2; }
+.touch-right-pad [data-touch="brake"] { background: #992f33; grid-area: 3 / 1; }
+@media (max-width: 420px), (max-height: 440px) {
+  .touch-controls .touch-btn { width: 50px; height: 50px; }
+  .touch-right-pad { grid-template-columns: repeat(2, 50px); gap: 6px; }
+  .touch-left-pad { gap: 6px; }
+  .touch-reset { bottom: 74px; }
+}

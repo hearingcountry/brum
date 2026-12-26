@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { CIRCUITS_BY_ID, type CircuitId, type CityId } from '@brum/shared';
+import { eventCircuit, CIRCUITS_BY_ID, type CircuitId, type CityId } from '@brum/shared';
 import type { Env } from '../env.js';
 
 const MAX_LEADERBOARD_LIMIT = 100;
@@ -54,7 +54,7 @@ export const leaderboardRoutes = new Hono<{ Bindings: Env }>();
 
 /**
  * GET /api/leaderboard/:circuit
- * Fast indexed Top-100 D1 query (`idx_lb_rank (circuit_id, lap_ms ASC, updated_at ASC)`)
+ * Event ranking by total time. Optional vehicleId and weatherId select the class.
  * with short edge cache (`Cache-Control: public, max-age=10`).
  */
 leaderboardRoutes.get('/leaderboard/:circuit', async (c) => {
@@ -66,6 +66,8 @@ leaderboardRoutes.get('/leaderboard/:circuit', async (c) => {
     );
   }
 
+  const vehicle = c.req.query('vehicleId') ?? 'bajaj-turbo';
+  const weather = c.req.query('weatherId') ?? 'dusk';
   const rawLimit = Number(c.req.query('limit') ?? MAX_LEADERBOARD_LIMIT);
   const limit = Number.isFinite(rawLimit)
     ? Math.max(1, Math.min(MAX_LEADERBOARD_LIMIT, Math.floor(rawLimit)))
@@ -85,11 +87,11 @@ leaderboardRoutes.get('/leaderboard/:circuit', async (c) => {
         best_run_id,
         ghost_r2_key,
         updated_at
-       FROM leaderboard_best
-       WHERE circuit_id = ?
-       ORDER BY lap_ms ASC, updated_at ASC
+       FROM event_bests
+       WHERE circuit_id = ? AND vehicle_id = ? AND weather_id = ?
+       ORDER BY total_ms, updated_at, driver_id
        LIMIT ?`,
-    ).bind(circuitParam, limit),
+    ).bind(eventCircuit(circuitParam), vehicle, weather, limit),
     c.env.DB.prepare(
       `SELECT city_id, points, runs_count, updated_at FROM city_war_totals ORDER BY city_id ASC`,
     ),
@@ -117,6 +119,8 @@ leaderboardRoutes.get('/leaderboard/:circuit', async (c) => {
   return c.json({
     ok: true,
     circuitId: circuitParam,
+    vehicleId: vehicle,
+    weatherId: weather,
     count: entries.length,
     entries,
     cityWars,

@@ -30,3 +30,8 @@ export function getTrackSpline(id: CircuitId): TrackSpline {
   }
   return spline;
 }
+
+// Separate track generations without discarding the old leaderboard.
+export function eventCircuit(id: CircuitId): string {
+  return 'geo-v1/' + id;
+}

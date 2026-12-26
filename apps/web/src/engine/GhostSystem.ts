@@ -21,11 +21,13 @@ function lerpAngle(a: number, b: number, t: number): number {
 export class GhostSystem {
   private recorded: GhostFrame[] = [];
   private playback: GhostFrame[] = [];
+  private intervalMs = RECORD_INTERVAL_MS;
   private lastRecordTimeMs = -RECORD_INTERVAL_MS;
   private playbackCursor = 0;
 
   public reset(playbackFrames?: GhostFrame[] | null): void {
     this.recorded = [];
+    this.intervalMs = RECORD_INTERVAL_MS;
     this.lastRecordTimeMs = -RECORD_INTERVAL_MS;
     this.playbackCursor = 0;
     this.playback =
@@ -43,8 +45,11 @@ export class GhostSystem {
    */
   public record(raceTimeMs: number, player: VehicleSimState): void {
     if (player.finished) return;
-    if (this.recorded.length >= MAX_RECORDED_FRAMES) return;
-    if (raceTimeMs - this.lastRecordTimeMs < RECORD_INTERVAL_MS) return;
+    if (this.recorded.length >= MAX_RECORDED_FRAMES) {
+      this.recorded = this.recorded.filter((_, i) => i % 2 === 0);
+      this.intervalMs *= 2;
+    }
+    if (raceTimeMs - this.lastRecordTimeMs < this.intervalMs) return;
 
     this.lastRecordTimeMs = raceTimeMs;
     this.recorded.push({
@@ -68,7 +73,10 @@ export class GhostSystem {
    * Append a final exact frame when the player crosses the finish line.
    */
   public recordFinal(raceTimeMs: number, player: VehicleSimState): void {
-    if (this.recorded.length >= MAX_RECORDED_FRAMES) return;
+    if (this.recorded.length >= MAX_RECORDED_FRAMES) {
+      this.recorded = this.recorded.filter((_, i) => i % 2 === 0);
+      this.intervalMs *= 2;
+    }
     this.recorded.push({
       timeMs: Math.round(raceTimeMs),
       pos: {
@@ -98,7 +106,8 @@ export class GhostSystem {
       return { ...f, pos: { ...f.pos } };
     }
     const last = frames[len - 1]!;
-    if (raceTimeMs >= last.timeMs) {
+    if (raceTimeMs > last.timeMs) return null;
+    if (raceTimeMs === last.timeMs) {
       return { ...last, pos: { ...last.pos } };
     }
 

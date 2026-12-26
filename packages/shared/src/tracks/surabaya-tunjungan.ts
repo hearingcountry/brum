@@ -1,3 +1,4 @@
+import { geographicCircuit } from './geographic.js';
 import type { CircuitDef, TrackControlPoint } from '../types.js';
 
 /**
@@ -54,7 +55,7 @@ const CONTROL_POINTS: TrackControlPoint[] = [
   { x: -4, y: 0.0, z: -32, halfWidth: 10.6, bank: -0.03, surface: 'asphalt' }, // Sprint under Siola Skybridge
 ];
 
-export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
+export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = geographicCircuit({
   id: 'surabaya-tunjungan',
   name: 'Tunjungan Romansa GP',
   city: 'Surabaya',
@@ -67,7 +68,7 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
   sectors: [
     {
       index: 0,
-      name: 'Tunjungan Romansa Straight',
+      name: 'Jl. Tunjungan',
       subtitle: 'Gedung Siola · Skybridge · Ruko Art Deco · Hotel Majapahit',
       sStart: 0,
       sEnd: 265,
@@ -75,7 +76,7 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
     },
     {
       index: 1,
-      name: 'TP Glass Canyon & Rawon Sweeper',
+      name: 'Tunjungan Plaza',
       subtitle: 'Tunjungan Plaza 1–6 · Tikungan Rawon Setan',
       sStart: 265,
       sEnd: 560,
@@ -83,7 +84,7 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
     },
     {
       index: 2,
-      name: 'Grahadi, Balai Pemuda & Zangrandi',
+      name: 'Jl. Gubernur Suryo',
       subtitle: 'Terowongan Alun-Alun Surabaya · Kubah Balai Pemuda',
       sStart: 560,
       sEnd: 840,
@@ -91,7 +92,7 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
     },
     {
       index: 3,
-      name: 'Bambu Runcing & Tabebuya Blvd',
+      name: 'Jl. Panglima Sudirman',
       subtitle: '5 Bambu Runcing · Sakura Tabebuya · Jl. Panglima Sudirman',
       sStart: 840,
       sEnd: 1145,
@@ -99,7 +100,7 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
     },
     {
       index: 4,
-      name: 'Kalimas: Monkasel & Suro-Boyo Park',
+      name: 'Pemuda · Monkasel',
       subtitle: 'KRI Pasopati · Skatepark Kalimas · Patung Suro & Boyo',
       sStart: 1145,
       sEnd: 1455,
@@ -107,7 +108,7 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
     },
     {
       index: 5,
-      name: 'Jembatan Merah Crossing',
+      name: 'Kota Lama · Jembatan Merah',
       subtitle: 'Kembang Jepun · Jembatan Merah +4.8m · Gedung Internatio',
       sStart: 1455,
       sEnd: 1755,
@@ -115,7 +116,7 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
     },
     {
       index: 6,
-      name: 'Tugu Pahlawan Heroic Sweep',
+      name: 'Jl. Pahlawan',
       subtitle: 'Monumen 41m · Piramida Museum 10 Nopember',
       sStart: 1755,
       sEnd: 2055,
@@ -123,7 +124,7 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
     },
     {
       index: 7,
-      name: 'Kranggan Street-Food Chicane',
+      name: 'Kranggan',
       subtitle: 'Es Degan · Lontong Balap · Pentol · Angkot Lyn Ngetem',
       sStart: 2055,
       sEnd: 2245,
@@ -131,7 +132,7 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
     },
     {
       index: 8,
-      name: 'Siola Corner & Final Dash',
+      name: 'Siola · Tunjungan',
       subtitle: 'Tikungan Gedung Siola · Finish Skybridge Tunjungan',
       sStart: 2245,
       sEnd: 2368,
@@ -292,4 +293,4 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = {
   },
   cardImage: '/assets/art/card-surabaya.jpg',
   skyImage: '/assets/art/sky-surabaya.jpg',
-};
+});
