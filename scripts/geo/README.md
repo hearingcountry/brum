@@ -19,6 +19,6 @@ Python dengan networkx dan shapely. Simpan ekstrak JSON dari endpoint https://ap
     python scripts/geo/export.py hi
     python scripts/geo/export.py jkt
     python scripts/geo/export.py sby
-    npm test
+    pnpm test
 
 Data OSM dapat berubah. Periksa simpang, loop, jarak dan posisi sektor sebelum merilis versi baru. Bundaran HI mengikuti ruas Sudirman dan Thamrin dengan dua sambungan putar balik khusus balapan. Patung dan air mancur dimodelkan secara artistik. Rekor geo-v2 memakai ruang penyimpanan terpisah dari versi arcade. Profil lama tetap disimpan dan progres nonwaktu diwarisi.

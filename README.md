@@ -248,7 +248,7 @@ Browser Client ── HTTPS REST (Hono) ──▶ Cloudflare Worker
 * `time_trial_runs` — Audit seluruh run Time Trial, split 9 sektor, `max_speed_kmh`, medali, & `ghost_r2_key`.
 * `event_bests` — Peringkat berdasarkan total waktu per sirkuit, kendaraan, dan cuaca. Tabel lama `leaderboard_best` dipertahankan sebagai arsip.
   Terapkan [migrasi 0002](apps/worker/migrations/0002_event_bests.sql) sebelum memperbarui Worker. Migrasi juga memasang trigger klaim sesi di transaksi hasil. Kirim `lapTimesMs` berupa array milidetik bulat untuk seluruh lap saat finish. Nilai tunggal tidak lagi diterima. Respons `lapMs` berarti lap tercepat dan `totalMs` berarti durasi lomba. GET leaderboard menerima `vehicleId` dan `weatherId` dengan default `bajaj-turbo` dan `dusk`.
-  Tes regresi lokal memakai `npm test` pada Node 24. Rekaman ghost lokal lama tanpa metadata tidak diputar. Waktu terbaik dan progres tetap disimpan.
+  Tes regresi lokal memakai `pnpm test` pada Node 24. Rekaman ghost lokal lama tanpa metadata tidak diputar. Waktu terbaik dan progres tetap disimpan.
 * `mp_matches` & `mp_match_results` — Riwayat pertandingan multiplayer, placement, takedown, & MMR delta.
 * `driver_unlocks` — Inventaris garasi (kendaraan, livery, klakson).
 * `city_war_totals` — Skor kumulatif musiman **Jakarta vs Surabaya**.
@@ -258,29 +258,29 @@ Browser Client ── HTTPS REST (Hono) ──▶ Cloudflare Worker
 ## Cara Menjalankan Secara Lokal
 
 ### Prasyarat
-* **Node.js** `>= 20` (teruji di Node `v24.11.1`) & **npm** `>= 10`
+* **Node.js** `>= 20` (teruji di Node `v24.11.1`) & **pnpm** `12` (versi dipatok di `packageManager`)
 * Opsional (untuk menguji backend Worker/DO/D1): **Cloudflare CLI (`cf`)**
 
 ### 1. Instalasi & Jalankan Game (Client)
 ```bash
-npm install
-npm run dev
+pnpm install
+pnpm dev
 ```
 Buka **`http://localhost:5173`** di browser untuk langsung bermain!
 
 ### 2. Typecheck & Production Build
 ```bash
 # Cek TypeScript strict di seluruh workspace (@brum/shared, @brum/web, @brum/worker)
-npm run typecheck
+pnpm typecheck
 
 # Build production bundle (apps/web/dist)
-npm run build
+pnpm build
 ```
 
 ### 3. Menjalankan Backend Cloudflare Worker & Durable Objects (Tahap 2)
 ```bash
-npm run build
-npm run dev:worker
+pnpm build
+pnpm dev:worker
 ```
 *(Gunakan `cf` CLI untuk menerapkan migrasi `apps/worker/migrations/0001_init.sql` ke D1 lokal maupun produksi.)*
 

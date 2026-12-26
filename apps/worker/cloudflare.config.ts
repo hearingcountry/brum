@@ -10,9 +10,9 @@ import * as entrypoint from './src/index.ts' with { type: 'cf-worker' };
  *   3. cf r2 bucket create brum-assets
  *   4. Secrets (Phase 2 OAuth & Turnstile — NEVER commit secrets here):
  *      - Upload with `cf deploy --secrets-file .secrets.json`, or
- *      - `npx wrangler secret put X_CLIENT_ID --name brum-worker`
- *      - `npx wrangler secret put X_CLIENT_SECRET --name brum-worker`
- *      - `npx wrangler secret put TURNSTILE_SECRET --name brum-worker`
+ *      - `pnpm dlx wrangler secret put X_CLIENT_ID --name brum-worker`
+ *      - `pnpm dlx wrangler secret put X_CLIENT_SECRET --name brum-worker`
+ *      - `pnpm dlx wrangler secret put TURNSTILE_SECRET --name brum-worker`
  */
 export default defineConfig(({ isPreview }) => ({
   worker: {

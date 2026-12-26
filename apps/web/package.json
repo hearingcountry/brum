@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@brum/shared": "*",
+    "@brum/shared": "workspace:*",
     "@dimforge/rapier3d-compat": "^0.14.0",
     "three": "^0.174.0"
   },

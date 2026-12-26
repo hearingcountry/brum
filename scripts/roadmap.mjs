@@ -9,6 +9,6 @@ const rows = packages.map(name => {
   const done = tasks.filter(m => m[1].toLowerCase() === 'x').length;
   return '- [' + body.split(/\r?\n/)[0].slice(2) + '](' + file + ') — ' + done + '/' + tasks.length;
 });
-const output = ['# Roadmap Brum','','Ubah checklist di docs/roadmap lalu jalankan `npm run roadmap:sync`.','',...rows,''].join('\n');
+const output = ['# Roadmap Brum','','Ubah checklist di docs/roadmap lalu jalankan `pnpm roadmap:sync`.','',...rows,''].join('\n');
 if (process.argv.includes('--sync')) writeFileSync('ROADMAP.md', output);
 else console.log(output);

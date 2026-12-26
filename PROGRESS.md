@@ -10,7 +10,7 @@ Fokus saat ini adalah tampilan geografis dan stabilitas balapan solo di web. Lih
 
 ## Verifikasi
 
-Jalankan npm run roadmap, npm test, npm run typecheck dan npm run build. Periksa startup, mulai, rem, reset dan hasil balap. Pisahkan hasil pengujian mesin dari pengujian di perangkat.
+Jalankan pnpm roadmap, pnpm test, pnpm typecheck dan pnpm build. Periksa startup, mulai, rem, reset dan hasil balap. Pisahkan hasil pengujian mesin dari pengujian di perangkat.
 
 ## Infrastruktur
 
