@@ -1,3 +1,4 @@
+import { addHiLandmarks } from './hiLandmarks';
 import * as THREE from 'three';
 import type { CircuitDef, TrackSpline } from '@brum/shared';
 import type { WorldTrackBuild } from '../../contracts';
@@ -136,7 +137,10 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     }
   }
   const landmarks = /^(Pacific Place Mall|Equity Tower|Bursa Efek Jakarta|Gedung Artha Graha|Pacific Century Place|Tunjungan Hotel|Gedung Grahadi|Museum Surabaya|Balai Pemuda|Pasar Tunjungan|DoubleTree)/;
+  if (hi) addHiLandmarks(details);
   city.buildings.forEach(([height,ring,name],id) => {
+    if (hi && name === 'Wisma Nusantara') return;
+    if (hi && name === 'Grand Hyatt Jakarta') height = 22;
     // Attach a sign to an actual long facade facing the closest racing street.
     const hotel = name === 'Hotel Indonesia Kempinski';
     if (hotel) {
@@ -144,7 +148,7 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       const sign=createSignTexture('HOTEL INDONESIA','KEMPINSKI · JAKARTA',{
         style:'heritage',bg:'#172b3c',fg:'#ffe1a4',width:1024,height:224});
       const panel=new THREE.Mesh(new THREE.PlaneGeometry(32,7),new THREE.MeshBasicMaterial({map:sign}));
-      panel.position.set(-47,14,77.4);
+      panel.position.set(-47,11,76.2);
       const canopy=new THREE.Mesh(new THREE.BoxGeometry(36,0.65,8),solid('#ded3b9'));
       canopy.position.set(-47,6.5,79);
       root.add(panel,canopy);
@@ -153,6 +157,7 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
         column.position.set(x,3,82);
         root.add(column);
       }
+      return;
     }
     if (landmarks.test(name)) {
       let best = Infinity;
@@ -184,30 +189,13 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       }
     }
     const tower=height>=24 || j;
-    const wall=walls[tower ? (id%4<2?id%2:4+id%2) : 2+id%2]!;
+    const finish = hi && name === 'Menara BCA' ? 0 : hi && name === 'The Plaza' ? 1 :
+      hi && name === 'Mandarin Oriental' ? 4 : tower ? (id%4<2?id%2:4+id%2) : 2+id%2;
+    const wall=walls[finish]!;
     roofs[tower?0:1]!.fill(ring,height);
     for(let i=0;i<ring.length;i++){
       const a=ring[i]!, b=ring[(i+1)%ring.length]!;
       frontage(a,b,height,id,tower);
-      if (hotel) {
-        // The original wing follows the mapped footprint, with continuous
-        // horizontal sunshades and shaded balcony bays on every floor.
-        const length=Math.hypot(a[0]-b[0],a[1]-b[1]);
-        fixture.rotation.y=Math.atan2(a[1]-b[1],b[0]-a[0]);
-        for(let floor=1;floor<=14;floor++){
-          fixture.position.set((a[0]+b[0])/2,height*floor/14,(a[1]+b[1])/2);
-          fixture.scale.set(length+0.35,0.62,1.9);
-          fixture.updateMatrix();
-          details.push([fixture.matrix.clone(),'#f5ead6']);
-        }
-        const bays=Math.max(1,Math.round(length/3.6));
-        for(let k=0;k<bays;k++){
-          fixture.position.set(a[0]+(b[0]-a[0])*k/bays,height/2,a[1]+(b[1]-a[1])*k/bays);
-          fixture.scale.set(0.24,height,1.2);
-          fixture.updateMatrix();
-          details.push([fixture.matrix.clone(),'#efe1cc']);
-        }
-      }
       const u=Math.hypot(a[0]-b[0],a[1]-b[1])/(tower?24:14);
       const v=height/(tower?42:10);
       wall.point(a,-0.5); wall.point(b,-0.5,u); wall.point(b,height,u,v);

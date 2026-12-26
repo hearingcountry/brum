@@ -27,3 +27,7 @@ Enam tes regresi, typecheck dan build lolos. Dua lap browser dengan input AI dip
 ## Rilis web solo 27 Desember
 
 [Brum](https://brum-web.dicky-suryananda.workers.dev) memakai c58774f pada brum-web versi 56253cb4-99ab-443b-b31f-7dbb723093e2. HTML dan JS merespons 200 setelah propagasi. SHA256 JS sama dengan build lokal. Backend tidak dirilis.
+
+## Revisi arsitektur HI · 27 Desember
+
+Sayap Hotel Indonesia mengikuti warna dan proporsi foto Kempinski. Mandarin Oriental, Grand Hyatt dan Wisma Nusantara mendapat volume khusus dengan dimensi perkiraan. Kamera kejar diperiksa di Sudirman. AI browser lokal finis 7/8 dalam 102,433 detik dan menyimpan ghost. Tujuh tes, typecheck dan build lulus. Perbandingan tiga kamera dan pengukuran HP masih terbuka.
