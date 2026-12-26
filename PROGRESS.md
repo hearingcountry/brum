@@ -23,3 +23,7 @@ Enam tes regresi, typecheck dan build lolos. Dua lap browser dengan input AI dip
 ## Rilis web solo 26 Desember
 
 [Brum di Cloudflare](https://brum-web.dicky-suryananda.workers.dev) memakai commit `91e2428` dan Worker statis `brum-web` versi `9faef392-5075-4344-a08e-93033a19d78f`. Halaman, JS, Rapier dan gambar langit merespons HTTP 200. Grid start SCBD tampil di browser produksi. Dua lap penuh diuji secara lokal. Tidak ada migrasi D1 produksi atau deployment backend pada rilis ini.
+
+## Rilis web solo 27 Desember
+
+[Brum](https://brum-web.dicky-suryananda.workers.dev) memakai c58774f pada brum-web versi 56253cb4-99ab-443b-b31f-7dbb723093e2. HTML dan JS merespons 200 setelah propagasi. SHA256 JS sama dengan build lokal. Backend tidak dirilis.
