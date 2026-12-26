@@ -1,3 +1,4 @@
+import { canopyMaterial } from './canopy';
 import { addHiLandmarks } from './hiLandmarks';
 import * as THREE from 'three';
 import type { CircuitDef, TrackSpline } from '@brum/shared';
@@ -118,6 +119,24 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       details.push([fixture.matrix.clone(),color]);
     };
     const accent = tower ? '#b4c6cc' : '#f5e3be';
+    // Street-level commercial strips, aligned to the outward wall normal.
+    if(width>8 && distance<33 && id%3!==1 && h>6){
+      const shops=['KEDAI KOPI','APOTEK','SOTO AYAM','TOKO BUKU','BAKMI','ROTI BAKAR'];
+      const idx=(id+Math.floor(width))%shops.length;
+      const map=createSignTexture(shops[idx]!,j?'JAKARTA':'SURABAYA',{
+        style:'heritage',bg:['#65342b','#146049','#974228','#213649'][idx%4]!,
+        fg:'#ffefca',width:512,height:128});
+      const sign=new THREE.Mesh(new THREE.PlaneGeometry(6,1.5),new THREE.MeshBasicMaterial({map}));
+      sign.rotation.y=Math.atan2(tz*side,-tx*side);
+      sign.position.set(x+tz*side*.62,4.72,z-tx*side*.62);
+      root.add(sign);
+      box(0,4.72,.32,6.15,1.6,.53,'#273137');
+      for(const u of [-2,0,2]){
+        box(u,1.32,.3,1.65,1.85,.12,'#43606a');
+        box(u,1.32,.4,.07,1.85,.12,accent);
+        box(u,.42,.5,1.9,.22,.85,'#a59d8d');
+      }
+    }
     // Recessed glazing, piers and projecting rain canopies.
     box(0,1.74,0.06,width,3.52,0.12,tower?'#183e50':'#48382e');
     const bays = Math.ceil(width/(tower?3.8:3));
@@ -221,12 +240,12 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
   const count=Math.floor(spline.length/25);
   const dummy=new THREE.Object3D();
   // Multi-lobed crowns, staggered on opposite verges. All instances are deterministic.
-  const foliage = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),solid('#ffffff'),count*10);
+  const foliage = new THREE.InstancedMesh(new THREE.PlaneGeometry(4.9,3.7),canopyMaterial(),count*10);
   const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14,0.24,4.6,7),solid('#62513d'),count*2);
   const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.065,0.14,6.4,7),solid('#34414a'),count*2);
   const lamp = new THREE.MeshStandardMaterial({color:0xffebbc,emissive:0xffc579,emissiveIntensity:1.6});
   const lights = new THREE.InstancedMesh(j ? new THREE.BoxGeometry(.42,.2,1.3) : new THREE.SphereGeometry(.36,10,8), lamp,count*2);
-  const palette = ['#254b39','#41693e','#648345','#537143','#2d5945'];
+  const palette = ['#547644','#759651','#acb758','#879e51','#648449'];
   for(let i=0;i<count*2;i++){
     const side = i%2 ? 1 : -1;
     const s = (i+.5)*spline.length/(2*count);
@@ -242,11 +261,11 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     dummy.updateMatrix(); trunks.setMatrixAt(i,dummy.matrix);
     const origin=dummy.position.clone();
     for(let k=0;k<5;k++){
-      const angle=i*2.39+k*1.57;
+      const angle=i*2.39+k*1.23;
       const radius=k===4?0:size*1.2;
       dummy.position.copy(origin).add(new THREE.Vector3(radius*Math.cos(angle),2.5+(k===4?1.35:0.38*Math.sin(angle)),radius*Math.sin(angle)));
       dummy.rotation.set(0.13,angle,0.17);
-      dummy.scale.set(1.65*size,1.18*size,1.53*size);
+      dummy.scale.set(size,size,size);
       if(clearPlaza) dummy.scale.setScalar(0);
       dummy.updateMatrix();
       foliage.setMatrixAt(i*5+k,dummy.matrix);
@@ -294,6 +313,19 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       const marker=new THREE.Mesh(new THREE.PlaneGeometry(2.25,1.65),new THREE.MeshBasicMaterial({map}));
       placeOnSpline(marker,spline,s+18-distance,outside*8.25,1.45,Math.PI);
       root.add(marker);
+    }
+  }
+  // Planter edges, low hedges and steel pedestrian fences.
+  for(let i=0;i<count;i++){
+    const at=i*spline.length/count;
+    const side=i%2?1:-1;
+    if(i%3===0){
+      furniture(rail,at,side*10.65,.43,.96,.58,6,'#938c7c');
+      for(let k=-4;k<=4;k++)
+        furniture(crowd,at+k*.61,side*10.65,.91,1.05,.78,1.12,k%2?'#526e34':'#426238');
+    }else{
+      for(const y of [.47,1.12]) furniture(rail,at,side*8.48,y,.065,.07,7,'#435953');
+      for(let k=-6;k<=6;k++) furniture(rail,at+k*.58,side*8.48,.68,.065,1,.065,'#355853');
     }
   }
   for(const batch of [rail,crowd]){

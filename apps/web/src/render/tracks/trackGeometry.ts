@@ -333,6 +333,20 @@ function createRoadSurfaceTexture(
       ctx.fillRect(lx, 572, 14, 340);
     }
 
+    if(surface==='asphalt'){
+      // Saw-cut utility repairs with tar seams and worn shoulders.
+      for(const u of [.13,.82]){
+        const y=u<.5?h*.22:h*.76;
+        ctx.fillStyle='rgba(0,0,0,.34)';
+        ctx.fillRect(w*u,y,w*.085,h*.042);
+        ctx.fillStyle='rgba(135,131,120,.36)';
+        ctx.fillRect(w*u+2,y+2,w*.085-4,h*.042-4);
+        for(let n=0;n<7;n++){
+          ctx.fillStyle='rgba(10,14,17,.55)';
+          ctx.fillRect(w*(u+.009+n*.01),y+h*.01,w*.004,h*.021);
+        }
+      }
+    }
     // Crisp weathered yellow dashed centerline on main asphalt/bridge/tunnel roads
     if (surface !== 'busway' && surface !== 'cobble') {
       ctx.fillStyle = surface === 'tunnel' ? '#FFD54F' : 'rgba(245, 206, 84, 0.76)';
@@ -664,7 +678,7 @@ function buildRoadDeckAndGroups(
     const tex = createRoadSurfaceTexture(circuit.palette.asphalt, surf, circuit.palette.accentNeon);
     return new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: surf === 'cobble' ? 0.86 : 0.78,
+      roughness: surf === 'cobble' ? 0.86 : 0.63,
       metalness: 0.06,
       envMapIntensity: 0.45,
       bumpMap: asphaltBump,

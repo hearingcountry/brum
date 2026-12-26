@@ -530,8 +530,8 @@ export class SceneRenderer {
 
     let fogNear = pal?.fogNear ?? 145;
     let fogFar = pal?.fogFar ?? 680;
-    let sunIntensity = 2.45;
-    let hemiIntensity = 1.05;
+    let sunIntensity = 2.12;
+    let hemiIntensity = 1.32;
     let weatherDarken = 0;
     let warmBoost = 0;
 
@@ -570,8 +570,8 @@ export class SceneRenderer {
     }
 
     this.fog.color.copy(fogCol);
-    this.fog.near = fogNear;
-    this.fog.far = fogFar;
+    this.fog.near = fogNear * .52;
+    this.fog.far = fogFar * 1.18;
     this.scene.background = fogCol;
 
     this.hemiLight.color.copy(ambCol);

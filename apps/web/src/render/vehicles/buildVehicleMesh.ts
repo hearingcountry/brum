@@ -197,6 +197,24 @@ function makeTailLightMat(
   return mat;
 }
 
+// Project a subdivided shell onto a filleted inner box. Shared normals
+// across face seams keep specular highlights continuous on painted panels.
+function curvedPanel(w:number,h:number,d:number,r:number) {
+  const geo=new THREE.BoxGeometry(w,h,d,10,6,10);
+  const pos=geo.getAttribute('position'), normal=geo.getAttribute('normal');
+  const half=new THREE.Vector3(w/2-r,h/2-r,d/2-r);
+  const min=half.clone().negate(), p=new THREE.Vector3(), core=new THREE.Vector3();
+  for(let i=0;i<pos.count;i++){
+    p.fromBufferAttribute(pos,i);
+    core.copy(p).clamp(min,half);
+    p.sub(core).normalize();
+    normal.setXYZ(i,p.x,p.y,p.z);
+    core.addScaledVector(p,r);
+    pos.setXYZ(i,core.x,core.y,core.z);
+  }
+  return geo;
+}
+
 function makeOutlinedMesh(
   ctx: BuildCtx,
   geometry: THREE.BufferGeometry,
@@ -694,7 +712,7 @@ function buildBajajTurbo(
   const glassMat = makeGlassMat(ctx, true, 0.62);
 
   // Lower rounded tub
-  const lowerTub = makeOutlinedMesh(ctx, new THREE.BoxGeometry(1.56, 0.68, 2.2), bodyMat, 0.045);
+  const lowerTub = makeOutlinedMesh(ctx, curvedPanel(1.56, 0.68, 2.2, .18), bodyMat, 0.045);
   lowerTub.position.set(0, 0.66, -0.15);
   bodyGroup.add(lowerTub);
 
@@ -728,9 +746,9 @@ function buildBajajTurbo(
   bodyGroup.add(wsFrame, wsGlass);
 
   // Sunny marigold-yellow curved canopy roof + rear backrest wall
-  const canopy = makeOutlinedMesh(ctx, new THREE.BoxGeometry(1.62, 0.26, 2.25), roofMat, 0.045);
+  const canopy = makeOutlinedMesh(ctx, curvedPanel(1.62, 0.26, 2.25, .125), roofMat, 0.045);
   canopy.position.set(0, 1.76, -0.18);
-  const canopyRidge = makeOutlinedMesh(ctx, new THREE.BoxGeometry(1.22, 0.14, 2.0), roofMat, 0.035);
+  const canopyRidge = makeOutlinedMesh(ctx, curvedPanel(1.22, 0.14, 2.0, .069), roofMat, 0.035);
   canopyRidge.position.set(0, 1.92, -0.2);
   const rearWall = makeOutlinedMesh(ctx, new THREE.BoxGeometry(1.52, 0.92, 0.22), bodyMat, 0.04);
   rearWall.position.set(0, 1.26, -1.16);
@@ -774,6 +792,17 @@ function buildBajajTurbo(
     piece.position.set(0,y,z);
     bodyGroup.add(piece);
   };
+  rearDetail(1.57,.105,1.69,-1.28,roofMat);
+  rearDetail(1.55,.12,.4,-1.34,seal);
+  for(const side of [-1,1]){
+    const pillar=new THREE.Mesh(trackGeo(ctx,new THREE.BoxGeometry(.13,.68,.16)),bodyMat);
+    pillar.position.set(side*.708,1.32,-1.22);
+    const bezel=new THREE.Mesh(trackGeo(ctx,new THREE.BoxGeometry(.29,.24,.06)),seal);
+    bezel.position.set(side*.58,.86,-1.26);
+    const indicator=new THREE.Mesh(trackGeo(ctx,new THREE.BoxGeometry(.21,.052,.065)),accentMat);
+    indicator.position.set(side*.58,.962,-1.3);
+    bodyGroup.add(pillar,bezel,indicator);
+  }
   rearDetail(1.29,.49,1.34,-1.28,seal);
   rearDetail(1.21,.41,1.34,-1.31,glassMat);
   rearDetail(1.53,.045,1.045,-1.3,trim);
@@ -845,7 +874,7 @@ function buildAngkotLyn(
   bodyGroup.add(upper);
 
   // Yellow roof cap + roof rack
-  const roof = makeOutlinedMesh(ctx, new THREE.BoxGeometry(1.74, 0.16, 3.5), yellowMat, 0.036);
+  const roof = makeOutlinedMesh(ctx, curvedPanel(1.74, 0.16, 3.5, .075), yellowMat, 0.036);
   roof.position.set(0, 2.02, -0.06);
   bodyGroup.add(roof);
 
