@@ -35,3 +35,7 @@ Sayap Hotel Indonesia mengikuti warna dan proporsi foto Kempinski. Mandarin Orie
 ## Detail jalan · 27 Desember
 
 Kanopi bertekstur, pagar, etalase, drainase, cahaya dan panel kendaraan diperbarui. AI browser lokal HI finis 4/8 dengan 49,100 + 43,800 detik dan ghost tersimpan. Tujuh tes, typecheck dan build lulus. Detail kendaraan dan bangunan masih di bawah acuan NYELIP! dan Monaco.
+
+## Etalase dan verifikasi Tunjungan · 27 Desember
+
+Satu atlas memuat rak toko, lobi, pintu gulung dan kedai kopi untuk fasad di sepanjang lintasan. Kamera kejar diperiksa di SIOLA. AI di browser lokal finis 6/8 dalam 161,350 detik (80,900 + 80,450) dan menyimpan ghost. Tujuh tes, typecheck serta build lulus. P1 kini 7/12 setelah rincian target visual diperluas. Prioritas berikutnya adalah bentuk SIOLA dan Hotel Majapahit.

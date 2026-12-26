@@ -1,3 +1,4 @@
+import { shopGlass } from './shopGlass';
 import { canopyMaterial } from './canopy';
 import { addHiLandmarks } from './hiLandmarks';
 import * as THREE from 'three';
@@ -94,6 +95,7 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
   }
   const details: [THREE.Matrix4, string][] = [];
   const fixture = new THREE.Object3D();
+  const windows = new Batch();
   function frontage(a: [number,number], b: [number,number], h: number, id: number, tower: boolean) {
     const x = (a[0]+b[0])/2, z = (a[1]+b[1])/2;
     const width = Math.hypot(b[0]-a[0],b[1]-a[1]);
@@ -131,11 +133,6 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       sign.position.set(x+tz*side*.62,4.72,z-tx*side*.62);
       root.add(sign);
       box(0,4.72,.32,6.15,1.6,.53,'#273137');
-      for(const u of [-2,0,2]){
-        box(u,1.32,.3,1.65,1.85,.12,'#43606a');
-        box(u,1.32,.4,.07,1.85,.12,accent);
-        box(u,.42,.5,1.9,.22,.85,'#a59d8d');
-      }
     }
     // Recessed glazing, piers and projecting rain canopies.
     box(0,1.74,0.06,width,3.52,0.12,tower?'#183e50':'#48382e');
@@ -143,7 +140,23 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     for(let i=0;i<=bays;i++){
       const u=width*(i/bays-0.5);
       box(u,1.87,0.19,tower?0.16:0.32,3.74,0.36,accent);
-      if(i<bays) box(u+width/bays/2,2.95,0.14,width/bays-0.28,0.38,0.1,'#f4bc76');
+      if(i===bays) continue;
+      const span=width/bays;
+      const mid=u+span/2;
+      const tile=(id*7+Math.floor(i/2)*3)%4;
+      const edge=(along:number):[number,number]=>[
+        x+tx*along+tz*.16*side,z+tz*along-tx*.16*side
+      ];
+      const left=edge(mid-side*(span/2-.12)), right=edge(mid+side*(span/2-.12));
+      const lo=(tile+.01)/4, hi=(tile+.99)/4;
+      windows.point(left,.26,lo,0); windows.point(right,.26,hi,0); windows.point(right,3.23,hi,1);
+      windows.point(left,.26,lo,0); windows.point(right,3.23,hi,1); windows.point(left,3.23,lo,1);
+      box(mid,.28,.26,span-.22,.19,.54,accent);
+      box(mid,3.31,.24,span-.22,.1,.42,'#e4c49a');
+      if(i%3===0 && distance>15){
+        box(mid,3.57,1.13,span*.68,.065,.24,'#ffe0a9');
+        box(mid,1.45,.23,.07,2.4,.1,'#34434a');
+      }
     }
     box(0,3.77,0.78,width,0.26,1.65,tower?'#405569':['#994936','#325b51','#b78338'][id%3]!);
     box(0,h,0.12,width,0.38,0.48,accent);
@@ -221,6 +234,7 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       wall.point(a,-0.5); wall.point(b,height,u,v); wall.point(a,height,0,v);
     }
   });
+  if(windows.xyz.length) windows.add(root,shopGlass());
   const architecture = new THREE.InstancedMesh(new THREE.BoxGeometry(),solid('#ffffff'),details.length);
   details.forEach(([matrix,color],i)=>{
     architecture.setMatrixAt(i,matrix);
