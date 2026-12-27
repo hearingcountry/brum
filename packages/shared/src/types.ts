@@ -9,13 +9,14 @@ export type CircuitId =
   | 'surabaya-tunjungan'
   | 'malang-kayutangan'
   | 'malang-veteran'
-  | 'jogja-malioboro';
+  | 'jogja-malioboro'
+  | 'formula-fiktif';
 
 /** Driver home teams for City Wars. */
 export type CityId = 'jakarta' | 'surabaya';
 
 /** Where a circuit is; wider than the two City Wars teams. */
-export type CircuitCityId = CityId | 'malang' | 'jogja';
+export type CircuitCityId = CityId | 'malang' | 'jogja' | 'fiktif';
 
 export type WeatherId = 'dusk' | 'rain' | 'heat42';
 
@@ -246,7 +247,7 @@ export interface CircuitPalette {
 export interface CircuitDef {
   id: CircuitId;
   name: string;
-  city: 'Jakarta' | 'Surabaya' | 'Malang' | 'Yogyakarta';
+  city: 'Jakarta' | 'Surabaya' | 'Malang' | 'Yogyakarta' | 'Fiktif';
   cityId: CircuitCityId;
   tagline: string;
   defaultWeather: WeatherId;

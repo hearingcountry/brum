@@ -1,4 +1,4 @@
-// Offline design study. No entry in CIRCUITS, no OSM or race records.
+// Design study for the fictional Formula loop. Geometry lives in packages/shared (formula-fiktif.ts); no OSM data.
 const { buildSync } = require('esbuild');
 const bundle = buildSync({ entryPoints: ['packages/shared/src/index.ts'], bundle: true, write: false, platform: 'node' });
 const shared = {};
@@ -36,15 +36,7 @@ function audit(spline) {
 }
 
 function concept() {
-  const points = [
-    [0,0],[350,0],[700,0],[1050,0],[1250,0],[1380,45],[1430,150],
-    [1370,275],[1230,320],[1090,290],[970,340],[940,470],[1040,590],
-    [1160,660],[1180,790],[1100,890],[940,920],[650,920],[350,920],
-    [50,920],[-110,920],[-240,860],[-270,740],[-210,610],[-70,520],
-    [10,400],[-45,290],[-150,210],[-170,100],[-110,25],
-  ];
-  return new TrackSpline({ id: 'formula-study', controlPoints: points.map(([x,z]) =>
-    ({ x, y: 0, z, halfWidth: 8, bank: 0, surface: 'asphalt' })) });
+  return new TrackSpline(shared.exports.FORMULA_FIKTIF_CIRCUIT);
 }
 
 if (require.main === module) {

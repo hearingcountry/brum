@@ -24,6 +24,7 @@ const STYLE: Record<CircuitId, Style> = {
   'malang-kayutangan': { cables: true, street: 50, fence: false, bunting: 75 },
   'malang-veteran': { cables: true, street: 45, fence: true, bunting: 120 },
   'jogja-malioboro': { cables: true, street: 50, fence: false, bunting: 80 },
+  'formula-fiktif': { cables: false, street: 60, fence: true, bunting: 100 },
 };
 
 // Atlas: 2 columns x 8 rows of 512x128 cells.

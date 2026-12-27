@@ -20,7 +20,8 @@ interface District {
   marks: [number, string][];
 }
 
-const DISTRICTS: Record<CircuitId, District> = {
+// Partial: fictional circuits (formula-fiktif) have no OSM district and skip geographicCircuit().
+const DISTRICTS: Partial<Record<CircuitId, District>> = {
   'jakarta-hi': { line: hiLine, offset: 24, sourceLength: 1834,
     name: 'Bundaran HI · Sudirman', tagline: 'Hotel Indonesia – Selamat Datang – Thamrin', marks: [
       [0,'Sudirman'], [212,'Hotel Indonesia'], [310,'Selamat Datang'],
@@ -62,7 +63,7 @@ const DISTRICTS: Record<CircuitId, District> = {
 };
 
 export function geographicCircuit(base: CircuitDef): CircuitDef {
-  const district = DISTRICTS[base.id];
+  const district = DISTRICTS[base.id]!;
   const hi = base.id === 'jakarta-hi';
   const { offset } = district;
   const track = [...district.line.track.slice(offset), ...district.line.track.slice(0, offset)];

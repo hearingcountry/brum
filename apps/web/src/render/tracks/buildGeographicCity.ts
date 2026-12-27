@@ -64,8 +64,10 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     fountain.group.position.set(11,0,-17);
     root.add(fountain.group);
   }
-  const city = ({ 'jakarta-hi': hiCity, 'jakarta-scbd': jakarta, 'surabaya-tunjungan': surabaya,
-    'malang-kayutangan': kayutangan, 'malang-veteran': veteran, 'jogja-malioboro': malioboro })[circuit.id] as unknown as City;
+  // Fictional circuits have no OSM city: an empty City leaves only the road, ground and trackside.
+  const city = (({ 'jakarta-hi': hiCity, 'jakarta-scbd': jakarta, 'surabaya-tunjungan': surabaya,
+    'malang-kayutangan': kayutangan, 'malang-veteran': veteran, 'jogja-malioboro': malioboro }) as Partial<Record<CircuitId, unknown>>)[circuit.id] as City | undefined
+    ?? { buildings: [], roads: [], green: [] };
   root.add(buildTrackRoadMesh(circuit, spline).group);
   const solid = (color: string) => new THREE.MeshStandardMaterial({ color });
   // Malang and Yogyakarta: warmer ground, painted ruko at every height, no glass curtain walls.

@@ -1,5 +1,9 @@
 # Progres Brum
 
+## 27 Desember 2026 · lintasan Formula fiktif
+
+Lintasan `formula-fiktif` (Formula Fiktif, 5,31 km, dua lap) memakai geometri studi Formula dan tidak memakai data OSM. Lintasan ini masuk daftar sirkuit dengan rekor `geo-v2/formula-fiktif` sendiri. Lurusan 1,23 km dan 1,08 km, radius tikungan terkecil 72,78 m. Tes baru memeriksa titik rem dari tuning bajaj (jarak 6 sampai 11 m, karena rem bajaj sekitar 34 m/s²), jalur salip, dan pemisahan rekor. Simulasi AI menyelesaikan dua lap dalam 273 s, sehingga batas waktu tes balapan dinaikkan dari 240 s ke 400 s. Tidak ada aset khusus: langit dan kartu masih memakai Surabaya. Tidak dijalankan di browser dan tidak diukur FPS. Lihat [P3](docs/roadmap/P3.md).
+
 ## 27 Desember 2026 · implementasi riset Opus
 
 Kualitas otomatis kini memeriksa hasilnya: penurunan dibatalkan bila FPS naik kurang dari 6%, lalu tier ditahan 120 detik. Jeda, tab tersembunyi dan pemanasan shader tiga detik tidak lagi menurunkan resolusi. Logika ini ada di `TierGovernor` (resolution.ts) dan diuji. Kontrol HP punya opsi **setir analog**: jari yang mendarat di zona kiri menjadi titik netral, dan geseran dari sana mengatur belokan (kurva di `relativeSteer`, diuji). Setting ini mati secara default. Jejak dan asap ban tidak dibuat saat roda belakang terangkat oleh pengereman motor. Tes, typecheck dan enam lap AI lulus. Pengukuran FPS di HP fisik, perbandingan setir analog dengan tombol, serta arah kamera saat drift belum diuji.

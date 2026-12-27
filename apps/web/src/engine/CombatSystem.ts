@@ -393,7 +393,7 @@ export class CombatSystem {
           ctx.emitAudio({ kind: 'nitro-perfect', intensity: 1.0, pitch: juiced ? 1.2 : 1.05 });
           ctx.addShake(0.32);
           const sub = { surabaya: 'KOPI GIRAS SURABAYA!', malang: 'KOPI DAMPIT MALANG!',
-            jogja: 'KOPI JOSS JOGJA!', jakarta: 'LEMBUR SCBD GASPOL!' }[ctx.circuit.cityId];
+            jogja: 'KOPI JOSS JOGJA!', jakarta: 'LEMBUR SCBD GASPOL!', fiktif: 'GASPOL FORMULA!' }[ctx.circuit.cityId];
           ctx.emitCallout(
             juiced ? 'ES KOPI EXTRA SHOT!!' : 'KOPI GULA AREN NITRO!',
             juiced ? '⚡ NITRO 100% + GASPOL BIRU!' : `${sub} +55% NITRO!`,

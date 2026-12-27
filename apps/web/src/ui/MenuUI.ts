@@ -65,6 +65,7 @@ const CIRCUIT_LOCATION_SUBTITLES: Record<CircuitId, string> = {
   'malang-kayutangan': 'Malang · Kayutangan 1:1',
   'malang-veteran': 'Malang · Veteran & Kampus UB 1:1',
   'jogja-malioboro': 'Yogyakarta · Malioboro 1:1',
+  'formula-fiktif': 'Fiktif · Lintasan Formula',
 };
 
 const CIRCUIT_SHORT_LABELS: Record<CircuitId, string> = {
@@ -74,6 +75,7 @@ const CIRCUIT_SHORT_LABELS: Record<CircuitId, string> = {
   'malang-kayutangan': 'Kayutangan',
   'malang-veteran': 'Veteran UB',
   'jogja-malioboro': 'Malioboro',
+  'formula-fiktif': 'Formula Fiktif',
 };
 
 const QUALITY_OPTIONS: Array<{ id: QualityPreset; label: string }> = [
