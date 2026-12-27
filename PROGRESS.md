@@ -18,6 +18,10 @@
 
 ## Riwayat pekerjaan
 
+### 27 Desember 2026 · Rilis web · Selesai
+
+[Brum di Cloudflare](https://brum-web.dicky-suryananda.workers.dev) dirilis dari commit `b30b776` (P3-01 sampai P3-09 sudah di-merge) ke Worker statis `brum-web` versi `d051ac56-a358-4a39-9ba9-85d3c97d0952`. HTML dan JS merespons 200. SHA-256 JS di server cocok dengan build lokal. Backend, D1, dan R2 tidak berubah. Uji browser dan HP untuk P3-02, P3-06, P3-07, dan P3-09 belum dilakukan. Formula dapat dipilih dari menu, tetapi run Formula ditolak Worker karena belum ada dukungan mode di server. Enam sirkuit Arcade masih punya bug proyeksi di tikungan ketat (P3-10 terhambat).
+
 ### 27 Desember 2026 · P3-09 · Rambu rem Formula dari telemetri · Siap ditinjau
 
 - Tujuan dan batas pekerjaan — Papan jarak rem di dua lurusan Formula Fiktif, hanya pada mode Formula, dengan jarak dari telemetri headless. Arcade, grip, mobil, menu, rekor, HUD dan P3-10 tidak diubah. Uji kokpit, kamera kejar dan HUD di browser belum dilakukan, jadi P3-09 belum dicentang.
