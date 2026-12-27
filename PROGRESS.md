@@ -1,5 +1,9 @@
 # Progres Brum
 
+## 27 Desember 2026 · riset Monaco Opus
+
+[Catatan demo, pengukuran simulasi dan sumber Opus](docs/RISET-MONACO-OPUS.md) mencakup kontrol sentuh, kamera, kualitas adaptif, kontak roda dan dua zona pengereman. Simulasi halaman menyelesaikan satu lap dengan bantuan penuh dalam 79,40 detik di P4. Hasil ini berasal dari input terkontrol tanpa render, sehingga perbandingan visual tiga kamera tetap terbuka. Usulan uji berikutnya ada di [P1](docs/roadmap/P1.md) dan [P3](docs/roadmap/P3.md). Tidak ada perubahan gameplay dalam tahap riset.
+
 ## 27 Desember 2026 · audit HP dan fisika
 
 Pratinjau menu yang dibatasi 30 FPS ikut memicu penurunan resolusi otomatis sampai 360p. Adaptasi kini hanya berjalan saat balapan. Batas piksel memperhitungkan sisi pendek dan luas layar. Mode ringkas menampilkan lima tombol tetap dan ITEM saat tersedia. Pengaturan lengkap dan reset ada di jeda.
