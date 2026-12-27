@@ -2,7 +2,10 @@ import {
   FIRE_TIER_LABELS,
   ITEMS_BY_ID,
   VEHICLES_BY_ID,
+  isActionAllowed,
   type CircuitId,
+  type RaceMode,
+  type RaceModeAction,
   type TrackSpline,
   type Vec3,
   type VehicleSimState,
@@ -60,15 +63,22 @@ const CAMERA_LABELS: Record<CameraMode, string> = {
   cinematic: '[V] CINEMA',
 };
 
-const CONTROL_HINTS: Array<{ key: string; label: string }> = [
+/** `action` hides a hint when the race mode refuses that action. */
+const CONTROL_HINTS: Array<{ key: string; label: string; action?: RaceModeAction }> = [
   { key: 'W/↑', label: 'Gas' },
   { key: 'S/↓', label: 'Rem' },
   { key: 'A/D', label: 'Belok' },
-  { key: 'SPACE', label: 'Drift / Hop' },
-  { key: 'SHIFT', label: 'Nitro' },
-  { key: 'E', label: 'Item' },
+  { key: 'SPACE', label: 'Drift / Hop', action: 'hop' },
+  { key: 'SHIFT', label: 'Nitro', action: 'nitro' },
+  { key: 'E', label: 'Item', action: 'item' },
   { key: 'C', label: 'Kamera' },
 ];
+
+/** Formula keeps SPACE as a drift hold; its tap-hop is refused, so the label says Drift. */
+function controlHintsFor(mode: RaceMode): Array<{ key: string; label: string }> {
+  return CONTROL_HINTS.filter((hint) => !hint.action || isActionAllowed(mode, hint.action))
+    .map((hint) => (hint.action === 'hop' && !isActionAllowed(mode, 'hop') ? { ...hint, label: 'Drift' } : hint));
+}
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -211,8 +221,8 @@ export class HudCanvas {
     // 3. Top-Left: Minimalist Position + Lap + Sector + Token Chip
     this.drawTopLeft(ctx, state, player, compact);
 
-    // 4. Top-Center: Compact Translucent Held Item Card
-    this.drawTopCenter(ctx, player, w, compact);
+    // 4. Top-Center: Compact Translucent Held Item Card (no item slot where the mode refuses items)
+    if (isActionAllowed(state.mode, 'item')) this.drawTopCenter(ctx, player, w, compact);
 
     // 5. Top-Right: Tabular Race Clock + Pause Button + Low-Contrast Perf
     this.drawTopRight(ctx, state, player, meta, w, compact);
@@ -235,7 +245,7 @@ export class HudCanvas {
             ? 0.96
             : clamp(1 - (state.raceTimeMs - 4500) / 1500, 0, 1);
       if (alpha > 0.01) {
-        this.drawControlHintStrip(ctx, w, h, alpha);
+        this.drawControlHintStrip(ctx, w, h, alpha, controlHintsFor(state.mode));
       }
     }
 
@@ -772,22 +782,16 @@ export class HudCanvas {
     ctx.restore();
   }
 
-  private drawBottomCenter(
+  /** Sleek horizontal nitro bar with its label. Drawn only where the race mode allows nitro. */
+  private drawNitroBar(
     ctx: CanvasRenderingContext2D,
-    state: RaceRuntimeState,
     player: VehicleSimState,
-    w: number,
-    h: number,
+    barX: number,
+    barY: number,
+    barW: number,
+    barH: number,
     compact: boolean,
   ): void {
-    const cx = w * 0.5;
-    const barW = compact ? Math.min(210, w - (this.touch ? 232 : 180)) : 284;
-    const barH = compact ? 10 : 12;
-    const barX = cx - barW * 0.5;
-    // Leave clean room underneath for the slim First-Time Control Hint Strip
-    const barY = h - (compact ? 26 : 52) - barH;
-
-    // 1. Sleek Horizontal Nitro Bar
     const nitroFrac = clamp(player.nitro / 100, 0, 1);
     const shockReady = player.nitro >= 95 || player.nitroMode === 'shockwave';
     const perfectActive = player.perfectWindowActive || player.nitroMode === 'perfect';
@@ -882,6 +886,25 @@ export class HudCanvas {
     for (const frac of [0.33, 0.66]) {
       ctx.fillRect(barX + padIn + fillMaxW * frac, barY + 2, 1.5, barH - 4);
     }
+  }
+
+  private drawBottomCenter(
+    ctx: CanvasRenderingContext2D,
+    state: RaceRuntimeState,
+    player: VehicleSimState,
+    w: number,
+    h: number,
+    compact: boolean,
+  ): void {
+    const cx = w * 0.5;
+    const barW = compact ? Math.min(210, w - (this.touch ? 232 : 180)) : 284;
+    const barH = compact ? 10 : 12;
+    const barX = cx - barW * 0.5;
+    // Leave clean room underneath for the slim First-Time Control Hint Strip
+    const barY = h - (compact ? 26 : 52) - barH;
+
+    // 1. Sleek Horizontal Nitro Bar (Formula refuses nitro, so the bar is not drawn)
+    if (isActionAllowed(state.mode, 'nitro')) this.drawNitroBar(ctx, player, barX, barY, barW, barH, compact);
 
     let stackY = barY - 24;
 
@@ -1158,6 +1181,7 @@ export class HudCanvas {
     w: number,
     h: number,
     alpha: number,
+    hints: Array<{ key: string; label: string }>,
   ): void {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -1168,8 +1192,8 @@ export class HudCanvas {
     const itemWidths: Array<{ keyW: number; lblW: number; total: number }> = [];
     let totalContentW = 0;
 
-    for (let i = 0; i < CONTROL_HINTS.length; i++) {
-      const item = CONTROL_HINTS[i]!;
+    for (let i = 0; i < hints.length; i++) {
+      const item = hints[i]!;
       ctx.font = keyFont;
       const keyW = ctx.measureText(item.key).width + 10;
       ctx.font = lblFont;
@@ -1177,7 +1201,7 @@ export class HudCanvas {
       const total = keyW + 5 + lblW;
       itemWidths.push({ keyW, lblW, total });
       totalContentW += total;
-      if (i < CONTROL_HINTS.length - 1) totalContentW += 16;
+      if (i < hints.length - 1) totalContentW += 16;
     }
 
     const padX = 14;
@@ -1195,8 +1219,8 @@ export class HudCanvas {
     let curX = stripX + (stripW - totalContentW) * 0.5;
     const midY = stripY + stripH * 0.5;
 
-    for (let i = 0; i < CONTROL_HINTS.length; i++) {
-      const item = CONTROL_HINTS[i]!;
+    for (let i = 0; i < hints.length; i++) {
+      const item = hints[i]!;
       const dim = itemWidths[i]!;
 
       // Keycap pill
@@ -1227,7 +1251,7 @@ export class HudCanvas {
 
       curX += dim.lblW;
 
-      if (i < CONTROL_HINTS.length - 1) {
+      if (i < hints.length - 1) {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
         ctx.textAlign = 'center';
         ctx.fillText('·', curX + 8, midY + 0.5);

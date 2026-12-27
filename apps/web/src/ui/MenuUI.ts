@@ -3,9 +3,15 @@ import {
   DAILY_MISSIONS,
   VEHICLES,
   VEHICLES_BY_ID,
+  availableMode,
   getCircuit,
+  isActionAllowed,
+  modesForCircuit,
+  visibleControls,
   type CircuitId,
   type CityId,
+  type RaceMode,
+  type RaceModeAction,
   type VehicleId,
   type WeatherId,
 } from '@brum/shared';
@@ -13,6 +19,7 @@ import type { QualityPreset, RaceRuntimeState } from '../contracts';
 import {
   formatRaceTime,
   medalLabel,
+  recordKey,
   type ProgressionStore,
   type RecordedRaceOutcome,
   type UserSettings,
@@ -31,8 +38,8 @@ export interface TouchInputState {
 }
 
 export interface MenuCallbacks {
-  onStartRace: (circuitId: CircuitId, vehicleId: VehicleId, weatherId: WeatherId) => void;
-  onPreviewChanged: (circuitId: CircuitId, vehicleId: VehicleId, weatherId: WeatherId) => void;
+  onStartRace: (circuitId: CircuitId, vehicleId: VehicleId, weatherId: WeatherId, mode: RaceMode) => void;
+  onPreviewChanged: (circuitId: CircuitId, vehicleId: VehicleId, weatherId: WeatherId, mode: RaceMode) => void;
   onResumeRace: () => void;
   onRestartRace: () => void;
   onReturnToTitle: () => void;
@@ -77,6 +84,21 @@ const CIRCUIT_SHORT_LABELS: Record<CircuitId, string> = {
   'jogja-malioboro': 'Malioboro',
   'formula-fiktif': 'Formula Fiktif',
 };
+
+const MODE_LABELS: Record<RaceMode, string> = { arcade: 'Arcade', formula: 'Formula' };
+
+/** Display names only. Which actions a mode refuses comes from visibleControls, never from this list. */
+const REFUSED_LABELS: Record<RaceModeAction, string> = {
+  hop: 'hop', drift: 'drift', spin360: '360°', driftBoost: 'drift boost', nitro: 'nitro',
+  item: 'item', ramp: 'rambu', boostPad: 'boost pad', traffic: 'lalu lintas',
+};
+
+function modeSummary(mode: RaceMode): string {
+  const refused = (Object.keys(REFUSED_LABELS) as RaceModeAction[])
+    .filter((action) => !isActionAllowed(mode, action))
+    .map((action) => REFUSED_LABELS[action]);
+  return refused.length === 0 ? 'Semua aturan Arcade' : `Tanpa ${refused.join(', ')}`;
+}
 
 const QUALITY_OPTIONS: Array<{ id: QualityPreset; label: string }> = [
   { id: 'auto', label: 'Auto (60 FPS)' },
@@ -131,6 +153,7 @@ export class MenuUI {
   private lbCircuit: CircuitId = 'jakarta-scbd';
   private lastResults: { state: RaceRuntimeState; outcome: RecordedRaceOutcome } | null = null;
   private forceTouchOverlay = false;
+  private raceMode: RaceMode = 'arcade';
 
   private touchState: TouchInputState = {
     steerAnalog: 0,
@@ -162,6 +185,56 @@ export class MenuUI {
 
   public getActiveModal(): ActiveModal {
     return this.activeModal;
+  }
+
+  /** The mode the menu would launch on the selected circuit. Leaving a Formula circuit resets the choice to Arcade. */
+  public getRaceMode(): RaceMode {
+    return this.resolveMode(this.store.getProfile().selectedCircuit);
+  }
+
+  private resolveMode(circuitId: CircuitId): RaceMode {
+    this.raceMode = availableMode(this.raceMode, circuitId);
+    return this.raceMode;
+  }
+
+  private previewChanged(circuitId: CircuitId, vehicleId: VehicleId, weatherId: WeatherId): void {
+    this.cb.onPreviewChanged(circuitId, vehicleId, weatherId, this.resolveMode(circuitId));
+  }
+
+  private launchRace(circuitId: CircuitId, vehicleId: VehicleId, weatherId: WeatherId): void {
+    this.cb.onStartRace(circuitId, vehicleId, weatherId, this.resolveMode(circuitId));
+  }
+
+  /** Shows only the touch buttons the mode allows, and drops held touch input from before the change. */
+  public applyRaceControls(mode: RaceMode): void {
+    const shown = visibleControls(mode);
+    this.touchEl.classList.toggle('touch-controls--no-item', !shown.item);
+    this.touchEl.classList.toggle('touch-controls--no-nitro', !shown.nitro);
+    this.clearTouchHolds();
+  }
+
+  private clearTouchHolds(): void {
+    this.touchEl.querySelectorAll('.touch-btn--active').forEach(btn => btn.classList.remove('touch-btn--active'));
+    this.touchState = { gas: false, brake: false, steerLeft: false, steerRight: false, hopHeld: false, nitroHeld: false, steerAnalog: 0 };
+    this.cb.onTouchStateChange({ ...this.touchState });
+  }
+
+  private setRaceMode(mode: RaceMode): void {
+    this.raceMode = mode;
+    this.applyRaceControls(mode);
+    const p = this.store.getProfile();
+    this.previewChanged(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
+    this.cb.onPlayUiSfx('paper-popup');
+  }
+
+  /** Mode pills, shown only on circuits that offer more than Arcade. Other circuits show no picker at all. */
+  private modePillsHtml(circuitId: CircuitId, className: string, attr: string): string {
+    const modes = modesForCircuit(circuitId);
+    if (modes.length < 2) return '';
+    const current = this.resolveMode(circuitId);
+    return modes
+      .map((m) => `<button class="${className} ${m === current ? `${className}--active` : ''}" ${attr}="${m}" title="${escapeHtml(modeSummary(m))}">${MODE_LABELS[m]}</button>`)
+      .join('');
   }
 
   public showLoading(percent: number, customTip?: string): void {
@@ -213,9 +286,7 @@ export class MenuUI {
   }
 
   public setRacingTouchActive(active: boolean): void {
-    this.touchEl.querySelectorAll('.touch-btn--active').forEach(btn => btn.classList.remove('touch-btn--active'));
-    this.touchState = { gas: false, brake: false, steerLeft: false, steerRight: false, hopHeld: false, nitroHeld: false, steerAnalog: 0 };
-    this.cb.onTouchStateChange({ ...this.touchState });
+    this.clearTouchHolds();
 
     this.touchEl.classList.remove('touch-controls--visible', 'touch-controls--auto');
     this.touchEl.classList.toggle('compact', this.store.getProfile().settings.compactTouch);
@@ -278,9 +349,11 @@ export class MenuUI {
     const profile = this.store.getProfile();
     const rank = this.store.getRankInfo();
     const selectedVeh = VEHICLES_BY_ID[profile.selectedVehicle];
+    const mode = this.resolveMode(profile.selectedCircuit);
     const locationText = CIRCUIT_LOCATION_SUBTITLES[profile.selectedCircuit];
-    const bestMs = profile.bestTimesMs[profile.selectedCircuit];
+    const bestMs = profile.bestTimesMs[recordKey(profile.selectedCircuit, { mode })];
     const soundOn = profile.settings.sfxOn || profile.settings.musicOn;
+    const modeBtns = this.modePillsHtml(profile.selectedCircuit, 'seg-btn', 'data-live-mode');
 
     const circuitBtns = CIRCUITS.map((c) => {
       const active = c.id === profile.selectedCircuit;
@@ -304,6 +377,7 @@ export class MenuUI {
       `;
     }).join('');
 
+    const shown = visibleControls(mode);
     const controlsPopoverHtml = this.controlsOpen
       ? `
         <div class="glass-panel controls-popover">
@@ -313,9 +387,9 @@ export class MenuUI {
           </div>
           <div class="controls-popover-grid">
             <div class="controls-popover-row"><span>Gas / Rem / Belok</span><span class="kbd">W S A D / ↑↓←→</span></div>
-            <div class="controls-popover-row"><span>Drift / Hop (2× = 360°)</span><span class="kbd">SPACE</span></div>
-            <div class="controls-popover-row"><span>Boost / Nitro (2× = Shockwave)</span><span class="kbd">SHIFT</span></div>
-            <div class="controls-popover-row"><span>Pakai Item (S+E Belakang)</span><span class="kbd">E</span></div>
+            <div class="controls-popover-row"><span>${shown.hop ? 'Drift / Hop (2× = 360°)' : 'Drift (tahan)'}</span><span class="kbd">SPACE</span></div>
+            ${shown.nitro ? '<div class="controls-popover-row"><span>Boost / Nitro (2× = Shockwave)</span><span class="kbd">SHIFT</span></div>' : ''}
+            ${shown.item ? '<div class="controls-popover-row"><span>Pakai Item (S+E Belakang)</span><span class="kbd">E</span></div>' : ''}
             <div class="controls-popover-row"><span>Klakson Basuri / Kamera</span><span class="kbd">H · C · V</span></div>
           </div>
           <div class="controls-popover-foot">
@@ -372,6 +446,11 @@ export class MenuUI {
                 <div class="segmented-control">${circuitBtns}</div>
               </div>
 
+              ${modeBtns ? `<div class="switcher-group">
+                <span class="switcher-label">Mode</span>
+                <div class="segmented-control">${modeBtns}</div>
+              </div>` : ''}
+
               <div class="switcher-group">
                 <span class="switcher-label">Cuaca</span>
                 <div class="weather-pills">${weatherBtns}</div>
@@ -415,12 +494,16 @@ export class MenuUI {
     this.activeModal = 'circuit';
     this.controlsOpen = false;
     const profile = this.store.getProfile();
-    const hasGhost = this.store.hasGhost(profile.selectedCircuit);
+    const mode = this.resolveMode(profile.selectedCircuit);
+    const hasGhost = this.store.hasGhost(profile.selectedCircuit, { mode });
+    const modePillsHtml = this.modePillsHtml(profile.selectedCircuit, 'choice-pill', 'data-select-mode');
 
     const cardsHtml = CIRCUITS.map((c) => {
       const selected = c.id === profile.selectedCircuit;
-      const bestMs = profile.bestTimesMs[c.id];
-      const bestMedal = profile.bestMedals[c.id] ?? 'none';
+      // Only the selected circuit can carry a mode; other cards show the Arcade record they would launch with.
+      const cardKey = recordKey(c.id, { mode: selected ? mode : 'arcade' });
+      const bestMs = profile.bestTimesMs[cardKey];
+      const bestMedal = profile.bestMedals[cardKey] ?? 'none';
       const landmarksHtml = c.sectors
         .map((s) => `<span class="tag-chip">S${s.index + 1} ${escapeHtml(s.landmark)}</span>`)
         .join('');
@@ -487,6 +570,10 @@ export class MenuUI {
             <div class="circuit-grid">${cardsHtml}</div>
 
             <div class="picker-options-bar">
+              ${modePillsHtml ? `<div class="option-group">
+                <span class="option-label">Mode · ${escapeHtml(modeSummary(mode))}</span>
+                <div class="pill-row">${modePillsHtml}</div>
+              </div>` : ''}
               <div class="option-group">
                 <span class="option-label">Cuaca &amp; Fisika Lintasan</span>
                 <div class="pill-row">${weatherHtml}</div>
@@ -519,7 +606,7 @@ export class MenuUI {
         const cid = el.dataset.selectCircuit as CircuitId;
         this.store.setSelectedCircuit(cid);
         const p = this.store.getProfile();
-        this.cb.onPreviewChanged(cid, p.selectedVehicle, p.selectedWeather);
+        this.previewChanged(cid, p.selectedVehicle, p.selectedWeather);
         this.cb.onPlayUiSfx('paper-popup');
         this.showCircuitPicker();
       });
@@ -530,8 +617,15 @@ export class MenuUI {
         const wid = el.dataset.selectWeather as WeatherId;
         this.store.setSelectedWeather(wid);
         const p = this.store.getProfile();
-        this.cb.onPreviewChanged(p.selectedCircuit, p.selectedVehicle, wid);
+        this.previewChanged(p.selectedCircuit, p.selectedVehicle, wid);
         this.cb.onPlayUiSfx('paper-popup');
+        this.showCircuitPicker();
+      });
+    });
+
+    this.modalContainer.querySelectorAll<HTMLElement>('[data-select-mode]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.setRaceMode(el.dataset.selectMode as RaceMode);
         this.showCircuitPicker();
       });
     });
@@ -542,7 +636,7 @@ export class MenuUI {
         if (this.store.isVehicleUnlocked(vid)) {
           this.store.setSelectedVehicle(vid);
           const p = this.store.getProfile();
-          this.cb.onPreviewChanged(p.selectedCircuit, vid, p.selectedWeather);
+          this.previewChanged(p.selectedCircuit, vid, p.selectedWeather);
           this.cb.onPlayUiSfx('paper-popup');
           this.showCircuitPicker();
         } else {
@@ -572,7 +666,7 @@ export class MenuUI {
     this.bindAction('launch-race', () => {
       const p = this.store.getProfile();
       this.cb.onPlayUiSfx('drift-stage-3');
-      this.cb.onStartRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
+      this.launchRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
     });
   }
 
@@ -749,7 +843,7 @@ export class MenuUI {
         const vid = el.dataset.pickVehicle as VehicleId;
         this.store.setSelectedVehicle(vid);
         const p = this.store.getProfile();
-        this.cb.onPreviewChanged(p.selectedCircuit, vid, p.selectedWeather);
+        this.previewChanged(p.selectedCircuit, vid, p.selectedWeather);
         this.cb.onPlayUiSfx('paper-popup');
         this.showGarage('vehicles');
       });
@@ -761,7 +855,7 @@ export class MenuUI {
         const res = this.store.unlockVehicle(vid);
         if (res.ok) {
           const p = this.store.getProfile();
-          this.cb.onPreviewChanged(p.selectedCircuit, vid, p.selectedWeather);
+          this.previewChanged(p.selectedCircuit, vid, p.selectedWeather);
           this.cb.onPlayUiSfx('drift-stage-3');
           this.showToast(`${VEHICLES_BY_ID[vid].name} resmi dibuka & dipilih!`);
           this.showGarage('vehicles');
@@ -793,7 +887,7 @@ export class MenuUI {
     this.bindAction('launch-race', () => {
       const p = this.store.getProfile();
       this.cb.onPlayUiSfx('drift-stage-3');
-      this.cb.onStartRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
+      this.launchRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
     });
   }
 
@@ -881,7 +975,7 @@ export class MenuUI {
       this.store.setSelectedCircuit(circuitId);
       const p = this.store.getProfile();
       this.cb.onPlayUiSfx('drift-stage-3');
-      this.cb.onStartRace(circuitId, p.selectedVehicle, p.selectedWeather);
+      this.launchRace(circuitId, p.selectedVehicle, p.selectedWeather);
     });
   }
 
@@ -940,6 +1034,7 @@ export class MenuUI {
     this.activeModal = 'pause';
     this.controlsOpen = false;
     const settings = this.store.getProfile().settings;
+    const shown = visibleControls(this.raceMode);
 
     const qualityBtns = QUALITY_OPTIONS.map(
       (q) =>
@@ -962,10 +1057,10 @@ export class MenuUI {
                 <div class="option-label" style="margin-bottom:8px;">Kontrol Balapan</div>
                 <div class="controls-list">
                   <div class="control-row"><span>Gas / Rem / Setir</span><span class="kbd">W A S D / Panah</span></div>
-                  <div class="control-row"><span>Hop · Tahan = Drift · Udara = Flip</span><span class="kbd">SPACE</span></div>
-                  <div class="control-row"><span>360° Flat-Spin Takedown</span><span class="kbd">2× SPACE</span></div>
-                  <div class="control-row"><span>Drift Boost · Nitro · 2× = Shockwave</span><span class="kbd">SHIFT</span></div>
-                  <div class="control-row"><span>Pakai Item (S+E = Lempar Belakang)</span><span class="kbd">E / ENTER</span></div>
+                  <div class="control-row"><span>${shown.hop ? 'Hop · Tahan = Drift · Udara = Flip' : 'Tahan = Drift'}</span><span class="kbd">SPACE</span></div>
+                  ${shown.spin360 ? '<div class="control-row"><span>360° Flat-Spin Takedown</span><span class="kbd">2× SPACE</span></div>' : ''}
+                  ${shown.nitro ? '<div class="control-row"><span>Drift Boost · Nitro · 2× = Shockwave</span><span class="kbd">SHIFT</span></div>' : ''}
+                  ${shown.item ? '<div class="control-row"><span>Pakai Item (S+E = Lempar Belakang)</span><span class="kbd">E / ENTER</span></div>' : ''}
                   <div class="control-row"><span>Klakson Telolet Basuri</span><span class="kbd">H</span></div>
                   <div class="control-row"><span>Kamera / Cinematic / Reset / Mute</span><span class="kbd">C · V · R · M</span></div>
                 </div>
@@ -1207,7 +1302,7 @@ export class MenuUI {
     this.bindAction('start-race', () => {
       const p = this.store.getProfile();
       this.cb.onPlayUiSfx('drift-stage-3');
-      this.cb.onStartRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
+      this.launchRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
     });
 
     // Live Circuit Switcher
@@ -1220,7 +1315,18 @@ export class MenuUI {
         this.store.setSelectedCircuit(cid);
         const updated = this.store.getProfile();
         this.cb.onPlayUiSfx('paper-popup');
-        this.cb.onPreviewChanged(cid, updated.selectedVehicle, updated.selectedWeather);
+        this.previewChanged(cid, updated.selectedVehicle, updated.selectedWeather);
+        this.showTitle();
+      });
+    });
+
+    // Live Mode Switcher (only rendered on circuits that offer Formula)
+    this.modalContainer.querySelectorAll<HTMLElement>('[data-live-mode]').forEach((el) => {
+      el.addEventListener('click', () => {
+        el.blur();
+        const mode = el.dataset.liveMode as RaceMode;
+        if (this.raceMode === mode) return;
+        this.setRaceMode(mode);
         this.showTitle();
       });
     });
@@ -1235,7 +1341,7 @@ export class MenuUI {
         this.store.setSelectedWeather(wid);
         const updated = this.store.getProfile();
         this.cb.onPlayUiSfx('paper-popup');
-        this.cb.onPreviewChanged(updated.selectedCircuit, updated.selectedVehicle, wid);
+        this.previewChanged(updated.selectedCircuit, updated.selectedVehicle, wid);
         this.showTitle();
       });
     });
@@ -1256,7 +1362,7 @@ export class MenuUI {
         const nextVehicle = unlockedOrder[nextIdx]!;
         this.store.setSelectedVehicle(nextVehicle);
         this.cb.onPlayUiSfx('paper-popup');
-        this.cb.onPreviewChanged(p.selectedCircuit, nextVehicle, p.selectedWeather);
+        this.previewChanged(p.selectedCircuit, nextVehicle, p.selectedWeather);
         this.showTitle();
       });
     });

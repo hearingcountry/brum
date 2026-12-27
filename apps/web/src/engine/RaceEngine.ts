@@ -172,6 +172,7 @@ export class RaceEngine {
     this.targetTimeScale = 1.0;
     this.countdownBeepStage = 4;
     this.countdownRevMs = 0;
+    this.clearPlayerInput();
     this.consumeEdgeTriggers();
 
     if (ghostFrames !== undefined) {
@@ -316,6 +317,11 @@ export class RaceEngine {
    * Update latest player control input, latching edge-triggered button presses cleanly
    * so they are never dropped between 60 Hz fixed ticks.
    */
+  /** Drops held and queued presses from the previous race, so a new start begins with no input. */
+  public clearPlayerInput(): void {
+    this.playerInput = createEmptyInput();
+  }
+
   public setInput(input: VehicleInput): void {
     this.playerInput.throttle = input.throttle;
     this.playerInput.brake = input.brake;

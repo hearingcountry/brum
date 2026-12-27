@@ -39,6 +39,28 @@ export function resolveRaceMode(value: unknown, circuitId: CircuitId): RaceMode 
   return mode;
 }
 
+/** Modes the menu offers on a circuit. Arcade is always offered, Formula only where FORMULA_CIRCUIT_IDS allows it. */
+export function modesForCircuit(circuitId: CircuitId): RaceMode[] {
+  return FORMULA_CIRCUIT_IDS.includes(circuitId) ? [...RACE_MODES] : ['arcade'];
+}
+
+/** Menu helper: keeps the requested mode when the circuit offers it, otherwise Arcade. Never throws. */
+export function availableMode(requested: RaceMode, circuitId: CircuitId): RaceMode {
+  return modesForCircuit(circuitId).includes(requested) ? requested : 'arcade';
+}
+
+/** Which player controls the UI shows. Derived from the same table as the input filter, so hidden means refused. */
+export function visibleControls(mode: RaceMode): Record<'hop' | 'drift' | 'spin360' | 'driftBoost' | 'nitro' | 'item', boolean> {
+  return {
+    hop: isActionAllowed(mode, 'hop'),
+    drift: isActionAllowed(mode, 'drift'),
+    spin360: isActionAllowed(mode, 'spin360'),
+    driftBoost: isActionAllowed(mode, 'driftBoost'),
+    nitro: isActionAllowed(mode, 'nitro'),
+    item: isActionAllowed(mode, 'item'),
+  };
+}
+
 /** Circuit as the race plays it: features the mode refuses are removed, so physics, AI and HUD never see them. */
 export function circuitForMode(circuit: CircuitDef, mode: RaceMode): CircuitDef {
   if (mode === 'arcade') return circuit;

@@ -1,6 +1,6 @@
 import './styles/brum.css';
 import { resolvePedals } from './engine/Pedals';
-import { getCircuit, type CircuitId, type VehicleId, type VehicleInput, type WeatherId } from '@brum/shared';
+import { getCircuit, type CircuitId, type RaceMode, type VehicleId, type VehicleInput, type WeatherId } from '@brum/shared';
 import type { RaceRuntimeState } from './contracts';
 import { AudioEngine } from './audio/AudioEngine';
 import { RaceEngine } from './engine/RaceEngine';
@@ -34,6 +34,9 @@ class BrumApp {
   private activeCircuitId: CircuitId;
   private activeVehicleId: VehicleId;
   private activeWeatherId: WeatherId;
+  private activeMode: RaceMode = 'arcade';
+  // Mode the renderer's circuit was built for: Formula hides ramps, boost pads and item boxes.
+  private renderedMode: RaceMode | null = null;
 
   // Per-race telemetry supplement for mission evaluation
   private raceMaxStuntCombo = 0;
@@ -90,15 +93,15 @@ class BrumApp {
 
     this.hud = new HudCanvas(this.hudCanvasEl);
     this.menu = new MenuUI(this.uiRoot, this.store, {
-      onStartRace: (circuitId, vehicleId, weatherId) => {
-        void this.startRace(circuitId, vehicleId, weatherId, false);
+      onStartRace: (circuitId, vehicleId, weatherId, mode) => {
+        void this.startRace(circuitId, vehicleId, weatherId, mode, false);
       },
-      onPreviewChanged: (circuitId, vehicleId, weatherId) => {
-        void this.syncPreview(circuitId, vehicleId, weatherId);
+      onPreviewChanged: (circuitId, vehicleId, weatherId, mode) => {
+        void this.syncPreview(circuitId, vehicleId, weatherId, mode);
       },
       onResumeRace: () => this.resumeRace(),
       onRestartRace: () => {
-        void this.startRace(this.activeCircuitId, this.activeVehicleId, this.activeWeatherId, true);
+        void this.startRace(this.activeCircuitId, this.activeVehicleId, this.activeWeatherId, this.activeMode, true);
       },
       onReturnToTitle: () => this.returnToTitle(),
       onSettingsChanged: (settings) => this.applySettings(settings),
@@ -121,18 +124,20 @@ class BrumApp {
     this.menu.showLoading(25, 'Menyiapkan lintasan & mesin fisika...');
     try {
       const ghostFrames = profile.settings.ghostOn
-        ? this.store.loadGhost(profile.selectedCircuit)
+        ? this.store.loadGhost(profile.selectedCircuit, undefined, undefined, { mode: this.activeMode })
         : null;
 
       const state = await this.engine.setupPreview({
         circuitId: profile.selectedCircuit,
         vehicleId: profile.selectedVehicle,
         weatherId: profile.selectedWeather,
+        mode: this.activeMode,
         ghostFrames,
       });
 
       this.menu.showLoading(75, 'Memuat kota 3D & pencahayaan...');
       this.renderer.loadCircuit(state.circuit, state.spline, profile.selectedWeather);
+      this.renderedMode = state.mode;
       this.renderer.setQuality(profile.settings.quality);
       this.handleResize();
 
@@ -154,27 +159,32 @@ class BrumApp {
     circuitId: CircuitId,
     vehicleId: VehicleId,
     weatherId: WeatherId,
+    mode: RaceMode,
   ): Promise<void> {
     const reqId = ++this.previewReqSeq;
+    if (mode !== this.activeMode) this.clearInputState();
     this.activeCircuitId = circuitId;
     this.activeVehicleId = vehicleId;
     this.activeWeatherId = weatherId;
+    this.activeMode = mode;
 
     const profile = this.store.getProfile();
-    const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId, vehicleId, weatherId) : null;
+    const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId, vehicleId, weatherId, { mode }) : null;
 
     try {
       const state = await this.engine.setupPreview({
         circuitId,
         vehicleId,
         weatherId,
+        mode,
         ghostFrames,
       });
 
       if (reqId !== this.previewReqSeq || this.mode !== 'menu') return;
 
-      if (this.renderer.getLoadedCircuitId() !== circuitId) {
+      if (this.renderer.getLoadedCircuitId() !== circuitId || this.renderedMode !== mode) {
         this.renderer.loadCircuit(state.circuit, state.spline, weatherId);
+        this.renderedMode = state.mode;
         this.renderer.setQuality(profile.settings.quality);
         this.handleResize();
       } else {
@@ -192,6 +202,7 @@ class BrumApp {
     circuitId: CircuitId,
     vehicleId: VehicleId,
     weatherId: WeatherId,
+    mode: RaceMode,
     forceFullRestart = false,
   ): Promise<void> {
     if (this.startingRace) return;
@@ -205,6 +216,7 @@ class BrumApp {
       this.activeCircuitId = circuitId;
       this.activeVehicleId = vehicleId;
       this.activeWeatherId = weatherId;
+      this.activeMode = mode;
 
       // Reset race telemetry trackers
       this.raceMaxStuntCombo = 0;
@@ -213,10 +225,11 @@ class BrumApp {
       this.seenCombatEventIds.clear();
       this.finishDelaySec = 0;
       this.resultsRecorded = false;
-      this.clearPendingEdges();
+      this.clearInputState();
+      this.menu.applyRaceControls(mode);
 
       const profile = this.store.getProfile();
-      const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId, vehicleId, weatherId) : null;
+      const ghostFrames = profile.settings.ghostOn ? this.store.loadGhost(circuitId, vehicleId, weatherId, { mode }) : null;
 
       const curState = this.engine.getState();
       const curPlayer = curState ? curState.racers[curState.playerIndex] : null;
@@ -224,8 +237,10 @@ class BrumApp {
         !forceFullRestart &&
         this.mode === 'menu' &&
         this.renderer.getLoadedCircuitId() === circuitId &&
+        this.renderedMode === mode &&
         curState?.phase === 'preview' &&
         curState.circuit.id === circuitId &&
+        curState.mode === mode &&
         curPlayer?.vehicleId === vehicleId;
 
       if (canSeamlessStart) {
@@ -259,13 +274,15 @@ class BrumApp {
         circuitId,
         vehicleId,
         weatherId,
+        mode,
         ghostFrames,
       });
 
       const state = this.engine.getState();
       if (state) {
-        if (this.renderer.getLoadedCircuitId() !== circuitId) {
+        if (this.renderer.getLoadedCircuitId() !== circuitId || this.renderedMode !== mode) {
           this.renderer.loadCircuit(state.circuit, state.spline, weatherId);
+          this.renderedMode = state.mode;
           this.renderer.setQuality(profile.settings.quality);
           this.handleResize();
         } else {
@@ -315,7 +332,7 @@ class BrumApp {
     this.menu.showTitle();
 
     const p = this.store.getProfile();
-    void this.syncPreview(p.selectedCircuit, p.selectedVehicle, p.selectedWeather);
+    void this.syncPreview(p.selectedCircuit, p.selectedVehicle, p.selectedWeather, this.menu.getRaceMode());
   }
 
   private applySettings(settings: UserSettings): void {
@@ -507,6 +524,14 @@ class BrumApp {
     return input;
   }
 
+  /** Held keys, touch holds and queued presses from before a mode change or start must not reach the next race. */
+  private clearInputState(): void {
+    this.keys.clear();
+    this.touch = { steerLeft: false, steerRight: false, hopHeld: false, gas: false, brake: false, nitroHeld: false, steerAnalog: 0 };
+    this.clearPendingEdges();
+    this.engine.clearPlayerInput();
+  }
+
   private clearPendingEdges(): void {
     this.pendingHop = false;
     this.pendingDriftBoost = false;
@@ -588,7 +613,7 @@ class BrumApp {
         e.preventDefault();
         const p = this.store.getProfile();
         this.audio.playCue({ kind: 'drift-stage-3', intensity: 0.9 });
-        void this.startRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather, false);
+        void this.startRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather, this.menu.getRaceMode(), false);
         return;
       }
 
@@ -681,7 +706,7 @@ class BrumApp {
         const p = this.store.getProfile();
         this.audio.unlock();
         this.audio.playCue({ kind: 'drift-stage-3', intensity: 0.9 });
-        void this.startRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather, false);
+        void this.startRace(p.selectedCircuit, p.selectedVehicle, p.selectedWeather, this.menu.getRaceMode(), false);
       }
     }
 
