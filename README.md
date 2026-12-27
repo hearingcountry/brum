@@ -4,9 +4,11 @@
 
 # 🛺 BRUM
 
+[Mulai mengembangkan Brum](docs/PANDUAN-DEVELOPER.md) · [Aturan kerja](AGENTS.md) · [Roadmap aktif](ROADMAP.md) · [Progres](PROGRESS.md)
+
 [Lintasan geografis aktif dan sumber data](scripts/geo/README.md) · © OpenStreetMap contributors. Deskripsi rute arcade lama di bawah adalah arsip desain.
 
-Enam lintasan aktif (2 lap): Jakarta SCBD 1,89 km · Bundaran HI 1,83 km · Surabaya Tunjungan 3,34 km · Malang Kayutangan 2,39 km · Malang Veteran–Kampus UB 3,30 km · Jogja Malioboro 3,22 km.
+Tujuh lintasan tersedia untuk balapan dua lap. Enam rute geografis mencakup Jakarta SCBD, Bundaran HI, Surabaya Tunjungan, Malang Kayutangan, Malang Veteran–Kampus UB dan Jogja Malioboro. Formula Fiktif masih memakai aturan Arcade.
 
 **Balapan Jalanan 3D Browser Khas Indonesia — Jakarta · Surabaya · Malang · Yogyakarta**
 
@@ -260,7 +262,7 @@ Browser Client ── HTTPS REST (Hono) ──▶ Cloudflare Worker
 ## Cara Menjalankan Secara Lokal
 
 ### Prasyarat
-* **Node.js** `>= 20` (teruji di Node `v24.11.1`) & **pnpm** `12` (versi dipatok di `packageManager`)
+* **Node.js** `24` (teruji di Node `v24.11.1`) & **pnpm** `12` (versi dipatok di `packageManager`)
 * Opsional (untuk menguji backend Worker/DO/D1): **Cloudflare CLI (`cf`)**
 
 ### 1. Instalasi & Jalankan Game (Client)
@@ -288,9 +290,9 @@ pnpm dev:worker
 
 ---
 
-## Roadmap Pengembangan (Phase 2 & 3)
+## Arsip ide pengembangan
 
-Detail lengkap ada di [`docs/ROADMAP.md`](docs/ROADMAP.md):
+Lihat [roadmap aktif](ROADMAP.md) untuk tugas saat ini. Daftar berikut berasal dari [arsip desain](docs/ROADMAP.md).
 * **Mode Battle Arena Khusus ala CTR:** Peta arena non-linear (*Lapangan Monas Arena* & *Alun-Alun Balai Pemuda Bowl*) dengan mode *Last Bajaj Standing*, *Rebut Gas Melon*, dan *Horeg King of the Hill*.
 * **Sistem Custom Room Code Mabar:** Kode room 6 karakter (`GAS-SCBD`) + URL undangan 1-klik dengan *WebSocket Hibernation*, pengaturan cuaca/lap/kekacauan item oleh host, dan bot backfill.
 * **Clan / City Wars (Jakarta vs Surabaya):** Perang wilayah mingguan dengan papan skor global, tag squad (`[SCBD]`, `[SBY]`, `[BLOKM]`, `[BONEK]`), dan reward kosmetik.
@@ -303,6 +305,6 @@ Detail lengkap ada di [`docs/ROADMAP.md`](docs/ROADMAP.md):
 
 * [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Bedah mendalam spline, Hybrid Rapier, binary protocol 32-byte, & anti-cheat.
 * [docs/GAMIFICATION.md](docs/GAMIFICATION.md) — Rumus koin `Rp`, XP rank, medali, dan misi harian.
-* [docs/ROADMAP.md](docs/ROADMAP.md) — Backlog fitur Phase 2 & 3.
+* [docs/ROADMAP.md](docs/ROADMAP.md) — Arsip desain awal.
 
 **Inspirasi & Referensi Teknis:** *Meter Down · Bengaluru* (`@dhaiwat`), *Yueling Overland* (`@Super_Nius` / Lickkk), *Ding Shader* (`gokayfem/ding-shader`), *Papercraft Skill* (`xikhar/papercraft`), *Papercraft Malin Kundang* (`paisalrvldoo/papercraft-malin-kundang`), *Rapier Physics* (`dimforge/rapier`), *Material Maker* (`RodZill4/material-maker`), dan *Nano Banana* untuk ilustrasi key art & baliho.

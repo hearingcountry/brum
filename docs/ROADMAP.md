@@ -1,4 +1,6 @@
-# BRUM — Product Roadmap
+# Arsip desain Brum
+
+Gunakan [roadmap aktif](../ROADMAP.md) untuk memilih tugas. Isi di bawah merekam rencana awal dan dapat berbeda dari implementasi saat ini.
 
 > **Brum** is a 3D browser arcade racing game set in iconic Indonesian city circuits (**Jakarta SCBD–Sudirman–HI–Blok M** and **Surabaya Tunjungan Romansa GP**), fusing **Rumble Racing** stunts, **Crash Team Racing (CTR)** 3-stage drift & Blue Fire chains, and **Asphalt** 3-tier Nitro & 360 takedowns inside a tactile **Comic Pop-Up Diorama** art style.
 

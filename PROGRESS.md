@@ -1,5 +1,39 @@
 # Progres Brum
 
+## Posisi terakhir · 27 Desember 2026
+
+| Bagian | Kondisi |
+|---|---|
+| Permainan | Tujuh trek dengan aturan Arcade. Formula Fiktif sudah dapat dimainkan. Pemilih mode Formula belum tersedia. |
+| Prioritas | **Siap · [P3-01](docs/roadmap/P3.md#p3-01)**. Buat pengukuran benturan yang dapat dipakai ulang. |
+| Masalah terbuka | Sasis menembus bidang dinding hingga 1,77 m dalam audit. Nitro aktif dan pemicu rambu 100/50 m tidak bekerja di Formula Fiktif. |
+| Peta | [P4](docs/roadmap/P4.md) mencakup dua studi rute. Jalur penghubung belum diverifikasi. |
+| Infrastruktur | Rekor lokal. ID D1 masih contoh. Klasemen produksi belum diverifikasi. |
+
+### Langkah pertama bagi pengembang berikutnya
+
+1. Ikuti [panduan setup dan serah terima](docs/PANDUAN-DEVELOPER.md). Jalankan `pnpm roadmap`.
+2. Baca [audit mode](docs/AUDIT-MODE-BALAP.md) dan buka [P3](docs/roadmap/P3.md). Jalankan `node scripts/geo/audit-race.cjs`.
+3. Ambil P3-01. Perbarui status di tabel ini ketika mulai. Simpan bukti di riwayat, lalu pindahkan prioritas ke P3-02 setelah kriteria P3-01 terpenuhi.
+
+## Riwayat pekerjaan
+
+### 27 Desember 2026 · Dokumentasi pengembang · Selesai
+
+Panduan kerja, urutan tugas Formula dan studi rute gabungan tersedia di [roadmap aktif](ROADMAP.md). Pemeriksaan lokal pada Node 24.11.1 dan pnpm 12.31.0 menghasilkan 22/22 tes lulus, typecheck dan build lulus. Tidak ada perubahan gameplay, pengujian browser atau HP baru, maupun deployment pada tahap ini.
+
+### 27 Desember 2026 · Rilis web terakhir yang tercatat
+
+[Brum di Cloudflare](https://brum-web.dicky-suryananda.workers.dev) dirilis dari commit `7a8ae05` ke Worker statis `brum-web` versi `89466cc5-333a-4da6-828b-d0941d0c2953`. Saat rilis, HTML, JS dan CSS merespons 200 dan SHA-256 JS cocok dengan build lokal. Backend dan D1 tidak berubah.
+
+## Catatan sebelumnya
+
+Catatan berikut merekam kondisi pada waktu masing-masing pengujian. Gunakan tabel teratas untuk menentukan tugas berikutnya.
+
+## 27 Desember 2026 · audit mode balap
+
+[Audit Arcade dan Formula](docs/AUDIT-MODE-BALAP.md) mereproduksi penetrasi bodi di kedua sisi Formula Fiktif dengan Rapier aktif. Skrip `node scripts/geo/audit-race.cjs` juga mengukur celah antarlintasan dan memeriksa pemicu rambu. Tes regresi 22/22, typecheck dan build lulus. Temuan serta usulan dua trek gabungan masuk [P3](docs/roadmap/P3.md). Gameplay, peta dan rekor belum diubah.
+
 ## 27 Desember 2026 · lintasan Formula fiktif
 
 Lintasan `formula-fiktif` (Formula Fiktif, 5,31 km, dua lap) memakai geometri studi Formula dan tidak memakai data OSM. Lintasan ini masuk daftar sirkuit dengan rekor `geo-v2/formula-fiktif` sendiri. Lurusan 1,23 km dan 1,08 km, radius tikungan terkecil 72,78 m. Tes baru memeriksa titik rem dari tuning bajaj (jarak 6 sampai 11 m, karena rem bajaj sekitar 34 m/s²), jalur salip, dan pemisahan rekor. Simulasi AI menyelesaikan dua lap dalam 273 s, sehingga batas waktu tes balapan dinaikkan dari 240 s ke 400 s. Tidak ada aset khusus: langit dan kartu masih memakai Surabaya. Tidak dijalankan di browser dan tidak diukur FPS. Lihat [P3](docs/roadmap/P3.md).
