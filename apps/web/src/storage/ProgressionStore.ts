@@ -30,6 +30,7 @@ export interface LocalLeaderboardEntry {
 export interface UserSettings {
   quality: QualityPreset;
   compactTouch: boolean;
+  analogSteer: boolean;
   autoAccel: boolean;
   musicOn: boolean;
   sfxOn: boolean;
@@ -110,6 +111,7 @@ function createDefaultProfile(): PlayerProfile {
     settings: {
       quality: 'auto',
       compactTouch: true,
+      analogSteer: false,
       autoAccel: false,
       musicOn: true,
       sfxOn: true,

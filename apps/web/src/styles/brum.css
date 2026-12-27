@@ -1827,6 +1827,24 @@ body,
   pointer-events: auto;
 }
 
+/* Relative analog steer replaces the left and right buttons when enabled. */
+.touch-steer-zone {
+  display: none;
+  position: absolute;
+  left: 14px;
+  bottom: 18px;
+  width: 46vw;
+  height: 96px;
+  border-radius: 48px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px dashed rgba(255, 255, 255, 0.28);
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.touch-controls.analog .touch-steer-zone { display: block; }
+.touch-controls.analog .touch-left-pad { display: none; }
+
 .touch-btn {
   width: 64px;
   height: 64px;

@@ -1,5 +1,9 @@
 # Progres Brum
 
+## 27 Desember 2026 · implementasi riset Opus
+
+Kualitas otomatis kini memeriksa hasilnya: penurunan dibatalkan bila FPS naik kurang dari 6%, lalu tier ditahan 120 detik. Jeda, tab tersembunyi dan pemanasan shader tiga detik tidak lagi menurunkan resolusi. Logika ini ada di `TierGovernor` (resolution.ts) dan diuji. Kontrol HP punya opsi **setir analog**: jari yang mendarat di zona kiri menjadi titik netral, dan geseran dari sana mengatur belokan (kurva di `relativeSteer`, diuji). Setting ini mati secara default. Jejak dan asap ban tidak dibuat saat roda belakang terangkat oleh pengereman motor. Tes, typecheck dan enam lap AI lulus. Pengukuran FPS di HP fisik, perbandingan setir analog dengan tombol, serta arah kamera saat drift belum diuji.
+
 ## 27 Desember 2026 · riset Monaco Opus
 
 [Catatan demo, pengukuran simulasi dan sumber Opus](docs/RISET-MONACO-OPUS.md) mencakup kontrol sentuh, kamera, kualitas adaptif, kontak roda dan dua zona pengereman. Simulasi halaman menyelesaikan satu lap dengan bantuan penuh dalam 79,40 detik di P4. Hasil ini berasal dari input terkontrol tanpa render, sehingga perbandingan visual tiga kamera tetap terbuka. Usulan uji berikutnya ada di [P1](docs/roadmap/P1.md) dan [P3](docs/roadmap/P3.md). Tidak ada perubahan gameplay dalam tahap riset.

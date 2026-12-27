@@ -9,6 +9,8 @@ export interface VehicleVisualRig {
   bodyGroup: THREE.Group;
   wheels: THREE.Object3D[];
   updateRig: (state: VehicleSimState, dt: number, elapsedSec: number) => void;
+  /** 0..1 brake dive that lifts a motorbike's rear wheel; 0 for cars. */
+  rearLift: () => number;
   dispose: () => void;
 }
 
@@ -2139,6 +2141,7 @@ export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
     bodyGroup,
     wheels,
     updateRig,
+    rearLift: () => dive,
     dispose,
   };
 }

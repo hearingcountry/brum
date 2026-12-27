@@ -51,6 +51,7 @@ class BrumApp {
     hopHeld: false,
     gas: false, brake: false,
     nitroHeld: false,
+    steerAnalog: 0,
   };
   private pendingHop = false;
   private pendingDriftBoost = false;
@@ -472,6 +473,7 @@ class BrumApp {
     let steer = 0;
     if (left) steer -= 1;
     if (right) steer += 1;
+    if (Math.abs(this.touch.steerAnalog) > Math.abs(steer)) steer = this.touch.steerAnalog;
     if (Math.abs(gp.steer) > Math.abs(steer)) steer = gp.steer;
 
     const hopHeld = this.keys.has('Space') || this.touch.hopHeld || gp.hopHeld;

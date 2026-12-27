@@ -91,10 +91,16 @@ export class RoadEffects {
     if (emit) this.emission %= 1;
     if (moving && !wet && car.speedMs > 17) this.travelled += car.speedMs * dt;
     const pose = this.pose;
+    // Rear wheel lifted by the brake dive (about 1 cm at 0.05) leaves no mark or smoke.
+    const lifted = rig.rearLift() > 0.05;
     if (!sliding) this.previous.clear();
     if (sliding || emit || this.travelled > 32) {
       for (const wheel of rig.wheels) {
         if (wheel.parent!.position.z >= 0) continue;
+        if (lifted) {
+          this.previous.delete(wheel);
+          continue;
+        }
         const p = wheel.getWorldPosition(this.contact);
         p.y = car.pos.y + 0.022;
         if (sliding && !wet) {

@@ -1,6 +1,6 @@
 import { RoadEffects } from './RoadEffects';
 import { PropTree } from './PropTree';
-import { renderRatio } from './resolution';
+import { renderRatio, TIER_WINDOW_SEC, TierGovernor } from './resolution';
 import * as THREE from 'three';
 import type {
   CircuitDef,
@@ -241,7 +241,8 @@ export class SceneRenderer {
   private cssHeight = 720;
   private effectiveFps = 60;
   private adaptiveTimerSec = 0;
-  private highFpsStreak = 0;
+  private adaptiveWarmupSec = 0;
+  private readonly governor = new TierGovernor();
   private elapsedSec = 0;
 
   // Reusable scratch vectors (zero per-frame allocations)
@@ -437,6 +438,7 @@ export class SceneRenderer {
     }
 
     this.currentCircuit = circuit;
+    this.adaptiveWarmupSec = 3;
     this.cameraRig.reset();
     this.particles.reset();
     this.roadEffects.reset();
@@ -644,7 +646,7 @@ export class SceneRenderer {
       this.activeTier = preset;
     } else {
       this.adaptiveTimerSec = 0;
-      this.highFpsStreak = 0;
+      this.governor.reset();
     }
     this.applyResolution();
   }
@@ -684,29 +686,30 @@ export class SceneRenderer {
   }
 
   private updateAdaptiveResolution(dt: number): void {
+    // Pauses, hidden tabs and stalls are not GPU cost, so they must not drop the tier.
+    if (dt > 0.25) {
+      this.adaptiveTimerSec = 0;
+      return;
+    }
     const instantFps = clamp(1 / Math.max(0.004, dt), 10, 144);
     this.effectiveFps = this.effectiveFps * 0.92 + instantFps * 0.08;
 
     if (this.qualityPreset !== 'auto') return;
+    // Shader compiles on the first frames of a circuit would read as a slow GPU.
+    if (this.adaptiveWarmupSec > 0) {
+      this.adaptiveWarmupSec -= dt;
+      return;
+    }
 
     this.adaptiveTimerSec += dt;
-    if (this.adaptiveTimerSec < 1.4) return;
+    if (this.adaptiveTimerSec < TIER_WINDOW_SEC) return;
     this.adaptiveTimerSec = 0;
 
-    const currentIdx = TIER_ORDER.indexOf(this.activeTier);
-    if (this.effectiveFps < 47 && currentIdx < TIER_ORDER.length - 1) {
-      this.activeTier = TIER_ORDER[currentIdx + 1]!;
-      this.highFpsStreak = 0;
+    const current = TIER_ORDER.indexOf(this.activeTier);
+    const next = this.governor.window(current, this.effectiveFps, TIER_ORDER.length - 1);
+    if (next !== current) {
+      this.activeTier = TIER_ORDER[next]!;
       this.applyResolution();
-    } else if (this.effectiveFps > 58.2 && currentIdx > 0) {
-      this.highFpsStreak += 1;
-      if (this.highFpsStreak >= 3) {
-        this.activeTier = TIER_ORDER[currentIdx - 1]!;
-        this.highFpsStreak = 0;
-        this.applyResolution();
-      }
-    } else {
-      this.highFpsStreak = 0;
     }
   }
 
@@ -1111,7 +1114,7 @@ export class SceneRenderer {
     if (isRunning) {
       this.elapsedSec += safeDt;
       // Menu preview is deliberately capped at 30 FPS by main.ts.
-      if (state.phase === 'racing') this.updateAdaptiveResolution(safeDt);
+      if (state.phase === 'racing') this.updateAdaptiveResolution(dt);
     }
 
     // Keep weather in sync if changed mid-race

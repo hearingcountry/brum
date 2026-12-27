@@ -17,6 +17,7 @@ import {
   type RecordedRaceOutcome,
   type UserSettings,
 } from '../storage/ProgressionStore';
+import { relativeSteer } from './relativeSteer';
 
 export interface TouchInputState {
   steerLeft: boolean;
@@ -25,6 +26,8 @@ export interface TouchInputState {
   gas: boolean;
   brake: boolean;
   nitroHeld: boolean;
+  /** Relative analog steer from the steer zone, -1..1 (positive is right). */
+  steerAnalog: number;
 }
 
 export interface MenuCallbacks {
@@ -128,6 +131,7 @@ export class MenuUI {
   private forceTouchOverlay = false;
 
   private touchState: TouchInputState = {
+    steerAnalog: 0,
     steerLeft: false,
     steerRight: false,
     hopHeld: false,
@@ -208,11 +212,12 @@ export class MenuUI {
 
   public setRacingTouchActive(active: boolean): void {
     this.touchEl.querySelectorAll('.touch-btn--active').forEach(btn => btn.classList.remove('touch-btn--active'));
-    this.touchState = { gas: false, brake: false, steerLeft: false, steerRight: false, hopHeld: false, nitroHeld: false };
+    this.touchState = { gas: false, brake: false, steerLeft: false, steerRight: false, hopHeld: false, nitroHeld: false, steerAnalog: 0 };
     this.cb.onTouchStateChange({ ...this.touchState });
 
     this.touchEl.classList.remove('touch-controls--visible', 'touch-controls--auto');
     this.touchEl.classList.toggle('compact', this.store.getProfile().settings.compactTouch);
+    this.touchEl.classList.toggle('analog', this.store.getProfile().settings.analogSteer);
     if (active) {
       this.touchEl.classList.add(
         this.forceTouchOverlay ? 'touch-controls--visible' : 'touch-controls--auto',
@@ -975,6 +980,10 @@ export class MenuUI {
                   <button class="choice-pill" data-toggle-setting="compactTouch">${settings.compactTouch ? 'RINGKAS' : 'LENGKAP'}</button>
                 </div>
                 <div class="toggle-row">
+                  <span>Setir analog · geser jempol kiri ke kiri atau kanan</span>
+                  <button class="choice-pill ${settings.analogSteer ? 'choice-pill--active' : ''}" data-toggle-setting="analogSteer">${settings.analogSteer ? 'ON' : 'OFF'}</button>
+                </div>
+                <div class="toggle-row">
                   <span>Auto-Gas (manual / keyboard)</span>
                   <button class="choice-pill ${settings.autoAccel ? 'choice-pill--active' : ''}" data-toggle-setting="autoAccel">${settings.autoAccel ? 'ON' : 'OFF'}</button>
                 </div>
@@ -1025,7 +1034,7 @@ export class MenuUI {
 
     this.modalContainer.querySelectorAll<HTMLElement>('[data-toggle-setting]').forEach((el) => {
       el.addEventListener('click', () => {
-        const key = el.dataset.toggleSetting as 'compactTouch' | 'musicOn' | 'sfxOn' | 'ghostOn';
+        const key = el.dataset.toggleSetting as 'compactTouch' | 'analogSteer' | 'musicOn' | 'sfxOn' | 'ghostOn';
         const cur = this.store.getProfile().settings[key];
         const updated = this.store.updateSettings({ [key]: !cur });
         this.cb.onSettingsChanged(updated);
@@ -1297,6 +1306,7 @@ export class MenuUI {
         <button class="touch-btn touch-btn--steer" data-touch="left" aria-label="Belok Kiri">◀</button>
         <button class="touch-btn touch-btn--steer" data-touch="right" aria-label="Belok Kanan">▶</button>
       </div>
+      <div class="touch-steer-zone" aria-label="Setir analog: geser kiri atau kanan"></div>
       <div class="touch-right-pad">
         <button class="touch-btn" data-touch="brake">REM</button>
         <button class="touch-btn" data-touch="gas">GAS</button>
@@ -1362,6 +1372,29 @@ export class MenuUI {
         this.cb.onTouchStateChange({ ...this.touchState });
       },
     );
+
+    // Relative analog steer: the landing point is neutral, the drag from it sets the steer.
+    const zone = this.touchEl.querySelector<HTMLElement>('.touch-steer-zone');
+    let anchor: number | null = null;
+    const steerTo = (value: number) => {
+      this.touchState.steerAnalog = value;
+      this.cb.onTouchStateChange({ ...this.touchState });
+    };
+    const releaseSteer = () => {
+      anchor = null;
+      steerTo(0);
+    };
+    zone?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      anchor = e.clientX;
+      zone.setPointerCapture?.(e.pointerId);
+    });
+    zone?.addEventListener('pointermove', (e) => {
+      if (anchor !== null) steerTo(relativeSteer(e.clientX - anchor, window.innerWidth));
+    });
+    zone?.addEventListener('pointerup', releaseSteer);
+    zone?.addEventListener('pointercancel', releaseSteer);
+    zone?.addEventListener('lostpointercapture', releaseSteer);
 
     bindHold(
       '[data-touch="drift"]',

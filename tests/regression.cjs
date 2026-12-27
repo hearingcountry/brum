@@ -213,7 +213,9 @@ test('Tire effects follow contact, ignore teleports, pause and clear on reset', 
   axle.position.z = -1;
   const car = { speedMs: 35, grounded: true, drifting: true, pos: {y: 0}, vel: {x: 0,z: 35}, yaw: 0 };
   const state = { phase: 'racing', playerIndex: 0, racers: [car], weatherId: 'heat42' };
-  const step = dt => fx.update(state, { wheels: [wheel] }, dt, false);
+  let lift = 0;
+  const rig = { wheels: [wheel], rearLift: () => lift };
+  const step = dt => fx.update(state, rig, dt, false);
   for (let i = 0; i < 60; i++) { axle.position.x += 0.5; step(1/60); }
   assert.equal(fx.marks.count, 59);
   assert.ok(fx.smoke.count && fx.paper.count);
@@ -224,6 +226,12 @@ test('Tire effects follow contact, ignore teleports, pause and clear on reset', 
   car.grounded = false;
   step(1/60);
   assert.equal(fx.previous.size, 0);
+  car.grounded = true;
+  lift = 0.2; // brake dive has lifted the rear wheel: no marks or smoke from it
+  for (let i = 0; i < 20; i++) { axle.position.x += 0.5; step(1/60); }
+  assert.equal(fx.marks.count, 59);
+  assert.equal(fx.previous.size, 0);
+  lift = 0;
   fx.reset();
   assert.equal(fx.marks.count + fx.paper.count + fx.smoke.count, 0);
   fx.dispose();
@@ -241,4 +249,36 @@ test('Prop broad phase never drops a hit across signed cell boundaries', () => {
     }
   });
   assert.ok(!grid.near([]).some(Boolean));
+});
+
+test('Auto tier governor drops on low FPS, reverts a drop that gains under 6%, then holds', () => {
+  const { TierGovernor, TIER_WINDOW_SEC } = load('apps/web/src/render/resolution.ts');
+  const hold = Math.ceil(120 / TIER_WINDOW_SEC);
+  const g = new TierGovernor();
+  assert.equal(g.window(0, 40, 3), 1);            // low FPS: drop one tier
+  assert.equal(g.window(1, 40.8, 3), 0);          // +2% after the drop: revert
+  for (let i = 0; i < hold; i++) assert.equal(g.window(0, 40, 3), 0); // held, no new drop
+  assert.equal(g.window(0, 40, 3), 1);            // hold expired
+  assert.equal(g.window(1, 50, 3), 1);            // +25%: keep the lower tier
+  assert.equal(g.window(1, 50, 3), 1);
+  assert.equal(g.window(1, 60, 3), 1);
+  assert.equal(g.window(1, 60, 3), 1);
+  assert.equal(g.window(1, 60, 3), 0);            // 3 windows above 58 FPS: sharpen
+  g.reset();
+  assert.equal(g.window(3, 30, 3), 3);            // already at the last tier
+});
+
+test('Relative analog steer: neutral inside the dead zone, signed, capped at 1', () => {
+  const { relativeSteer } = load('apps/web/src/ui/relativeSteer.ts');
+  const w = 800; // radius 88 px, dead zone 24 px
+  assert.equal(relativeSteer(0, w), 0);
+  assert.equal(relativeSteer(24, w), 0);
+  assert.equal(relativeSteer(-20, w), 0);
+  const small = relativeSteer(40, w), half = relativeSteer(56, w);
+  assert.ok(small > 0 && small < half && half < 1);
+  assert.equal(relativeSteer(88, w), 1);
+  assert.equal(relativeSteer(500, w), 1);
+  assert.equal(relativeSteer(-88, w), -1);
+  assert.equal(relativeSteer(96, 2000), 1); // radius caps at 96 px on wide screens
+  assert.ok(Math.abs(relativeSteer(-500, 2000)) <= 1);
 });
