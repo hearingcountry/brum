@@ -417,6 +417,8 @@ class BrumApp {
             spin360Takedowns: this.raceSpin360Takedowns,
             weatherId: state.weatherId,
             ghostFrames: recordedGhost,
+            mode: state.mode,
+            laps: state.totalLaps,
           });
           this.menu.showResults(state, outcome);
         }

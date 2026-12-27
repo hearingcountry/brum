@@ -10,6 +10,7 @@ import {
   type CityId,
   type GhostFrame,
   type MedalTier,
+  type RaceMode,
   type RaceRewardSummary,
   type RankProgressInfo,
   type VehicleId,
@@ -51,9 +52,10 @@ export interface PlayerProfile {
     surabaya: number;
   };
   completedMissions: string[];
-  bestTimesMs: Partial<Record<CircuitId, number>>;
-  bestMedals: Record<CircuitId, MedalTier>;
-  localLeaderboard: Record<CircuitId, LocalLeaderboardEntry[]>;
+  // Keyed by recordKey(): a plain circuit id for Arcade, a longer key for every other mode, laps or geometry.
+  bestTimesMs: Partial<Record<string, number>>;
+  bestMedals: Record<string, MedalTier>;
+  localLeaderboard: Record<string, LocalLeaderboardEntry[]>;
   racesCompleted: number;
   wins: number;
   settings: UserSettings;
@@ -70,6 +72,24 @@ export interface RecordedRaceOutcome {
 
 const PROFILE_STORAGE_KEY = 'brum-profile-geo-v2';
 const GHOST_KEY_PREFIX = 'brum-ghost-geo-v2-';
+
+export interface RecordScope {
+  mode?: RaceMode;
+  laps?: number;
+  geometry?: string;
+}
+
+/**
+ * Key for bests, medals, leaderboards and ghosts. A plain circuit id is Arcade at the track's default laps on geo-v2,
+ * which is how every record saved before P3-05 is keyed, so those records keep their key. Anything else gets all four parts.
+ */
+export function recordKey(
+  circuitId: CircuitId,
+  { mode = 'arcade', laps = getCircuit(circuitId).laps, geometry = 'geo-v2' }: RecordScope = {},
+): string {
+  if (mode === 'arcade' && laps === getCircuit(circuitId).laps && geometry === 'geo-v2') return circuitId;
+  return `${circuitId}|${mode}|${laps}lap|${geometry}`;
+}
 
 const MEDAL_ORDER: Record<MedalTier, number> = {
   none: 0,
@@ -233,7 +253,7 @@ export class ProgressionStore {
     return this.loadGhost(circuitId) !== null;
   }
 
-  public saveGhost(circuitId: CircuitId, frames: GhostFrame[], vehicle = this.profile.selectedVehicle, weather = this.profile.selectedWeather): boolean {
+  public saveGhost(circuitId: CircuitId, frames: GhostFrame[], vehicle = this.profile.selectedVehicle, weather = this.profile.selectedWeather, scope: RecordScope = {}): boolean {
     if (!frames.length) return false;
     try {
       // Uniform sampling retains both endpoints, including the exact finish.
@@ -251,23 +271,25 @@ export class ProgressionStore {
         NITRO_TO_CODE[f.nitroMode] ?? 0,
         f.drifting ? 1 : 0,
       ]);
-      window.localStorage.setItem(`${GHOST_KEY_PREFIX}${circuitId}`, JSON.stringify({ version: 2, vehicle, weather, frames: packed }));
+      window.localStorage.setItem(`${GHOST_KEY_PREFIX}${recordKey(circuitId, scope)}`, JSON.stringify({ version: 2, vehicle, weather, frames: packed }));
       return true;
     } catch {
       return false;
     }
   }
 
-  public loadGhost(circuitId: CircuitId, vehicle = this.profile.selectedVehicle, weather = this.profile.selectedWeather): GhostFrame[] | null {
+  public loadGhost(circuitId: CircuitId, vehicle = this.profile.selectedVehicle, weather = this.profile.selectedWeather, scope: RecordScope = {}): GhostFrame[] | null {
     try {
-      const raw = window.localStorage.getItem(`${GHOST_KEY_PREFIX}${circuitId}`);
+      const key = recordKey(circuitId, scope);
+      const raw = window.localStorage.getItem(`${GHOST_KEY_PREFIX}${key}`);
       if (!raw) return null;
       const data = JSON.parse(raw);
       // Old tuples have no vehicle, weather or trustworthy finish metadata.
+      // A ghost from another vehicle or weather is not returned at all (no marked rival).
       if (data?.version !== 2 || data.vehicle !== vehicle || data.weather !== weather) return null;
       const parsed = data.frames as CompactGhostTuple[];
       if (!Array.isArray(parsed) || parsed.length === 0) return null;
-      const best = this.profile.bestTimesMs[circuitId];
+      const best = this.profile.bestTimesMs[key];
       if (best != null && parsed[parsed.length - 1]?.[0] !== best) return null;
       if (parsed.some((row, i) => !Array.isArray(row) || row.length !== 11 ||
           !row.every(Number.isFinite) || (i > 0 && row[0] <= parsed[i - 1]![0]))) return null;
@@ -301,9 +323,12 @@ export class ProgressionStore {
     spin360Takedowns: number;
     weatherId: WeatherId;
     ghostFrames: GhostFrame[];
+    mode: RaceMode;
+    laps: number;
   }): RecordedRaceOutcome {
     const circuit = getCircuit(params.circuitId);
     const finishMs = Math.max(1000, Math.round(params.finishTimeMs));
+    const key = recordKey(params.circuitId, { mode: params.mode, laps: params.laps });
 
     const rewards = computeRaceRewards({
       circuitId: params.circuitId,
@@ -347,21 +372,21 @@ export class ProgressionStore {
     this.profile.cityWarScores[teamCityCredited] += rewards.cityWarPoints.points;
 
     // Best Time, Best Medal & PB Ghost
-    const previousBestMs = this.profile.bestTimesMs[params.circuitId] ?? null;
+    const previousBestMs = this.profile.bestTimesMs[key] ?? null;
     const isNewPb = previousBestMs === null || finishMs < previousBestMs;
     if (isNewPb) {
-      this.profile.bestTimesMs[params.circuitId] = finishMs;
+      this.profile.bestTimesMs[key] = finishMs;
     }
 
     const earnedMedal = computeMedalForTime(finishMs, circuit.medalTimesMs);
-    const prevMedal = this.profile.bestMedals[params.circuitId] ?? 'none';
+    const prevMedal = this.profile.bestMedals[key] ?? 'none';
     if (MEDAL_ORDER[earnedMedal] > MEDAL_ORDER[prevMedal]) {
-      this.profile.bestMedals[params.circuitId] = earnedMedal;
+      this.profile.bestMedals[key] = earnedMedal;
     }
 
     let ghostSaved = false;
     if (isNewPb && params.ghostFrames.length > 5 && params.ghostFrames[params.ghostFrames.length - 1]?.timeMs === finishMs) {
-      ghostSaved = this.saveGhost(params.circuitId, params.ghostFrames, params.player.vehicleId, params.weatherId);
+      ghostSaved = this.saveGhost(params.circuitId, params.ghostFrames, params.player.vehicleId, params.weatherId, { mode: params.mode, laps: params.laps });
     }
 
     // Update Local Leaderboard (sorted fastest first, keep top 15)
@@ -375,7 +400,7 @@ export class ProgressionStore {
       isPlayer: true,
     };
 
-    const board = [...(this.profile.localLeaderboard[params.circuitId] ?? [])];
+    const board = [...(this.profile.localLeaderboard[key] ?? [])];
     // Keep only the player's best entry per local handle across vehicles
     const existingIdx = board.findIndex(
       (e) => e.isPlayer && e.handle === entry.handle,
@@ -390,7 +415,7 @@ export class ProgressionStore {
 
     board.sort((a, b) => a.lapMs - b.lapMs);
     const trimmed = board.slice(0, 15);
-    this.profile.localLeaderboard[params.circuitId] = trimmed;
+    this.profile.localLeaderboard[key] = trimmed;
 
     const leaderboardRank =
       trimmed.findIndex((e) => e.isPlayer && e.handle === entry.handle) + 1 ||
@@ -443,11 +468,13 @@ export class ProgressionStore {
 
       const teamCity: CityId = parsed.teamCity === 'surabaya' ? 'surabaya' : 'jakarta';
 
-      const seedBoards = createSeedLeaderboards();
-      const localLeaderboard = perCircuit((id) => {
-        const saved = parsed.localLeaderboard?.[id];
-        return Array.isArray(saved) && saved.length > 0 ? saved : seedBoards[id];
-      });
+      // Every saved key is kept, Formula and other record keys included, so nothing an older build wrote is dropped.
+      const localLeaderboard: Record<string, LocalLeaderboardEntry[]> = createSeedLeaderboards();
+      for (const [key, saved] of Object.entries(parsed.localLeaderboard ?? {})) {
+        if (Array.isArray(saved) && saved.length > 0) localLeaderboard[key] = saved;
+      }
+      const bestMedals: Record<string, MedalTier> = perCircuit((): MedalTier => 'none');
+      for (const [key, medal] of Object.entries(parsed.bestMedals ?? {})) bestMedals[key] = medal ?? 'none';
 
       return {
         handle: typeof parsed.handle === 'string' && parsed.handle.trim() ? parsed.handle : fallback.handle,
@@ -478,7 +505,7 @@ export class ProgressionStore {
           parsed.bestTimesMs && typeof parsed.bestTimesMs === 'object'
             ? { ...parsed.bestTimesMs }
             : {},
-        bestMedals: perCircuit((id) => parsed.bestMedals?.[id] ?? 'none'),
+        bestMedals,
         localLeaderboard,
         racesCompleted: typeof parsed.racesCompleted === 'number' ? parsed.racesCompleted : 0,
         wins: typeof parsed.wins === 'number' ? parsed.wins : 0,
