@@ -1290,3 +1290,56 @@ test('P3-08 refused input: with throttle 0 the Formula car adds no speed, and th
   const driven = await formulaCoast({ speedKmh: 60, throttle: 1, ticks: 240 });
   assert.ok(driven.end > driven.start + 1, 'throttle 1 accelerates, so the zero-throttle check is not trivially true');
 });
+
+// P3-09 brake boards: distances come from the headless calibration (scripts/geo/formula-brake-boards.cjs).
+const brakeBoards = require('../scripts/geo/formula-brake-boards.cjs');
+let brakeCalibration = null;
+async function calibratedBrakeBoards() { brakeCalibration ??= await brakeBoards.calibrate(); return brakeCalibration; }
+
+test('P3-09 brake boards: one board on each Formula straight, at the calibrated distance before its corner entry', async () => {
+  const shared = load('packages/shared/src/index.ts');
+  const { audit } = require('../scripts/geo/formula.cjs');
+  const spline = shared.getTrackSpline('formula-fiktif');
+  const cal = await calibratedBrakeBoards();
+  assert.deepEqual(await brakeBoards.calibrate(), cal, 'the calibration repeats exactly');
+  const boards = shared.formulaBrakeBoards('formula-fiktif', 'formula', spline);
+  assert.equal(boards.length, 2);
+  const straights = audit(spline).straights;
+  boards.forEach((board, i) => {
+    const c = cal.corners[i];
+    assert.equal(board.cornerS, c.cornerS);
+    assert.equal(board.distanceM, c.distanceM, 'stored board distance equals the calibrated one');
+    assert.equal(c.distanceM, Math.ceil((c.probe.find(r => r.speedKmh === 200).distanceM + cal.marginM) / cal.stepM) * cal.stepM,
+      'board = full-brake distance from 200 km/h + margin, rounded up to the step');
+    assert.ok(Math.abs(((board.cornerS - board.s) % spline.length + spline.length) % spline.length - board.distanceM) < 1e-9,
+      'the station sits exactly distanceM before the corner entry on the spline');
+    // The corner entry is where a straight ends (within 2 m), and the board station lies inside that straight.
+    const straight = straights.find(st => Math.abs((st.from + st.length) % spline.length - board.cornerS) <= 2);
+    assert.ok(straight, `corner entry ${board.cornerS} closes a straight: ${JSON.stringify(straights)}`);
+    assert.ok((board.s - straight.from + spline.length) % spline.length <= straight.length, `board at s=${board.s} is on the straight`);
+  });
+});
+
+test('P3-09 full brake: from the board, 120 and 200 km/h reach the corner entry speed before the corner with the stated margin', async () => {
+  const cal = await calibratedBrakeBoards();
+  for (const corner of cal.corners) {
+    for (const speedKmh of [120, 200]) {
+      const run = corner.verify.find(r => r.speedKmh === speedKmh);
+      const label = `corner ${corner.cornerS}, ${speedKmh} km/h`;
+      assert.ok(run.reached, `${label}: target ${corner.targetKmh} km/h not reached`);
+      assert.ok(run.speedAtReachKmh <= corner.targetKmh + 0.01, `${label}: ${run.speedAtReachKmh} km/h at the target point`);
+      assert.ok(run.marginM >= cal.marginM, `${label}: margin ${run.marginM} m, needs ${cal.marginM} m`);
+    }
+    const braked = corner.verify.find(r => r.speedKmh === 200);
+    assert.ok(braked.distanceM > 0 && braked.ticks > 0, 'the 200 km/h run really brakes, so the margin is not trivially met');
+  }
+});
+
+test('P3-09 Arcade unchanged: Formula boards exist only in Formula mode on formula-fiktif', () => {
+  const shared = load('packages/shared/src/index.ts');
+  assert.deepEqual(shared.formulaBrakeBoards('formula-fiktif', 'arcade', shared.getTrackSpline('formula-fiktif')), []);
+  for (const circuit of shared.CIRCUITS.filter(c => c.id !== 'formula-fiktif')) {
+    assert.deepEqual(shared.formulaBrakeBoards(circuit.id, 'formula', shared.getTrackSpline(circuit.id)), [], circuit.id);
+  }
+  assert.equal(shared.BRAKE_BOARD.latMs2, 12, 'the target uses the P3 study assumption, unchanged');
+});

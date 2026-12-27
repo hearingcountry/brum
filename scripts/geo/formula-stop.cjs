@@ -37,11 +37,11 @@ async function startFormula(aiCount) {
 }
 
 // Puts a racer on the straight, centreline, heading along the road (plus optional yaw), at a speed in m/s.
-function placeRacer(racer, spline, speedMs, yawRel = 0) {
-  const smp = spline.sample(WALL_S);
-  const world = spline.worldPos(WALL_S, 0, 0);
+function placeRacer(racer, spline, speedMs, yawRel = 0, s = WALL_S) {
+  const smp = spline.sample(s);
+  const world = spline.worldPos(s, 0, 0);
   const yaw = smp.yaw + yawRel;
-  racer.splineS = WALL_S;
+  racer.splineS = s;
   racer.lateralX = 0;
   racer.pos.x = world.x;
   racer.pos.z = world.z;

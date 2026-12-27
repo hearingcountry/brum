@@ -47,3 +47,33 @@ Untuk Formula Fiktif, panel pembatas kini berada di muka dalam dinding Rapier (8
 ## Catatan 27 Desember 2026 · P3-03
 
 Batas pusat pengendali Formula kini memakai dukungan sasis pada yaw saat klem (`chassisLateralSupport` di `packages/shared`), sama dengan rumus pengukuran. Penetrasi di keempat kasus turun dari 1,27 sampai 1,77 m menjadi 0 sampai 0,0003 m. Tabel di atas tetap menunjukkan kondisi sebelum P3-03 (`13351eb`). Rincian dan angka mentah ada di [progres](../PROGRESS.md). Pengukuran adalah estimasi geometri dan belum diuji di browser.
+
+## Catatan 27 Desember 2026 · P3-09
+
+Rambu rem Formula dipasang di kedua lurusan Formula Fiktif, hanya pada mode Formula. Sebelumnya tidak ada rambu di sirkuit ini: pemicu 100/50 m tidak pernah aktif (titik arah terkecil 0,8793, ambang 0,83). Jarak dihitung di Node dengan `node scripts/geo/formula-brake-boards.cjs`: rem penuh, pemain, tanpa gas dan setir, mulai 150 m sebelum tikungan. Hasilnya ditulis ke `packages/shared/src/formulaBrakeBoards.ts`. Tes `P3-09` di `tests/regression.cjs` membandingkannya dengan skrip.
+
+| Tikungan (s, m) | Lurus sebelumnya | Radius minimum (m) | Target masuk (km/jam) | Rem penuh dari 200 km/jam (m) | Papan (m) | Margin dari 200 km/jam (m) |
+|---|---|---:|---:|---:|---:|---:|
+| 1200 · Kelok Barat | Start-Finish (5281 → 1199) | 110,58 | 131,1 | 24,0 (sampai 130,1 km/jam) | 35 | 11,0 |
+| 3952 · Kelok Selatan | Timur (2868 → 3952) | 98,73 | 123,9 | 26,3 (sampai 122,9 km/jam) | 40 | 13,7 |
+
+- **Sumber jarak** — telemetri headless `formula-brake-boards.cjs` memakai `placeRacer` dan `startFormula` dari `formula-stop.cjs` (P3-08), sehingga model grip dan rem sama dengan pemain serta AI.
+- **Sumber target** — `v = √(12 · R)`. Angka 12 m/s² adalah asumsi studi P3 (`formulaBrakeZones`), bukan hasil ukur. Radius dihitung dari tangen spline dalam 300 m setelah titik masuk, dengan metode yang sama dengan tes dan `computeMetrics`.
+- **Aturan papan** — jarak rem dari 200 km/jam + margin 10 m, dibulatkan naik ke kelipatan 5 m. Margin sisa 11,0 m dan 13,7 m karena pembulatan.
+- **Kecepatan 60 dan 120 km/jam** — kedua kecepatan ini sudah di bawah target, jadi jarak rem 0 m dan papan hanya menyisakan jarak penuh. Tes 120 km/jam hanya membuktikan target tercapai; tes 200 km/jam yang menguji rem.
+- **Di atas batas kecepatan** — 200 km/jam berada di atas puncak Formula (43,1 m/s ≈ 155 km/jam). Sebagian jarak itu juga ditarik turun oleh pengendali yang membatasi kecepatan di atas puncak, sehingga papan lebih jauh dari rem murni. Dengan dasar 155 km/jam, rem hanya 8,5 m (tikungan 1200) dan 10,8 m (tikungan 3952). Papan 20 m dan 25 m akan memberi margin 11,5 m dan 14,2 m. Angka ini belum dipakai karena spesifikasi meminta 200 km/jam.
+- **Penempatan** — papan berada di `spline.sample(s)` dengan `s = tikungan − jarak`, di luar dinding Formula (9,6 m dari tengah, dinding 8,8 m), tinggi 1,45 m, memakai gaya papan Arcade. Hanya dibuat ketika `mode === 'formula'`.
+
+### Perbandingan dengan acuan P1
+
+| Acuan | Data rambu | Hasil perbandingan |
+|---|---|---|
+| [Monaco Opus](RISET-MONACO-OPUS.md) (simulasi bantuan penuh) | Sainte Devote: rem melewati 20 % sekitar 111 m sebelum penanda. Nouvelle Chicane sekitar 128 m. Kecepatan lintasan 48–271 km/jam. | Tidak sebanding langsung: Monaco memakai tikungan lambat dan kecepatan tinggi, serta kendaraan yang berbeda. Opus menaruh titik rem menurut kecepatan masuk dan radius, bukan jarak seragam. Brum sudah memakai radius per tikungan, tetapi hanya satu angka per tikungan yang dihitung dari 200 km/jam. |
+| Monaco Astra | [P1](roadmap/P1.md) hanya mencatat perbandingan visual (landmark, chevron, dinding). Tidak ada data jarak rambu. | **Belum diuji.** Perlu pengamatan tiga kamera di browser. |
+
+### Belum diuji
+
+- Rambu dari kokpit, kamera kejar dan kamera pengemudi di kedua lurusan, termasuk keterbacaan dan posisi di luar dinding. Belum diuji di browser.
+- HUD: putaran mesin, gigi, posisi dan selisih sektor. Tidak diubah di P3-09 dan belum diuji di browser.
+- Jarak rem di HP dan pada tingkat kualitas rendah: tidak berubah, tetapi belum diukur.
+- Target 12 m/s² adalah asumsi. Dengan model grip P3-08, tikungan ini bisa dimasuki di atas 155 km/jam, sehingga papan belum tentu diperlukan. Keputusan dasar target perlu diambil sebelum rilis.
