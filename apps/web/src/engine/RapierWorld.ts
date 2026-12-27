@@ -1,4 +1,4 @@
-import { guardrailInset, guardrailSegments, type CircuitDef, type RampDef, type SurfaceType, type TrackSpline, type Vec3 } from '@brum/shared';
+import { chassisBox, guardrailInset, guardrailSegments, type CircuitDef, type RampDef, type SurfaceType, type TrackSpline, type Vec3 } from '@brum/shared';
 import type * as RapierType from '@dimforge/rapier3d-compat';
 
 type RapierModule = typeof RapierType;
@@ -350,10 +350,9 @@ export class RapierWorld {
       this.chassisMap.delete(id);
     }
 
-    const halfX = Math.max(0.55, chassisSize.x * 0.45);
+    // Same box the controller clamps against (chassisBox in shared), so the wall stops where the clamp does.
+    const { halfX, halfZ, radius: borderRadius } = chassisBox(chassisSize);
     const halfY = Math.max(0.45, chassisSize.y * 0.42);
-    const halfZ = Math.max(0.95, chassisSize.z * 0.45);
-    const borderRadius = 0.16;
 
     const bodyDesc = R.RigidBodyDesc.dynamic()
       .setTranslation(pos.x, pos.y + halfY + borderRadius + CHASSIS_GROUND_CLEARANCE_Y, pos.z)

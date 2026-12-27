@@ -1,5 +1,6 @@
 import {
   centreLimitInset,
+  chassisLateralSupport,
   FIRE_TIER_SPEED_MULT,
   getVehicle,
   type CircuitDef,
@@ -1138,7 +1139,8 @@ export class VehicleController {
     // ------------------------------------------------------------------
     // 6. SMOOTH GUARDRAIL CONTAINMENT (ZERO-SNAG WALL GRINDING!)
     // ------------------------------------------------------------------
-    const wallLimit = nextProj.sample.halfWidth + centreLimitInset(circuit);
+    const wallLimit = nextProj.sample.halfWidth
+      + centreLimitInset(circuit, chassisLateralSupport(tuning.chassisSize, state.yaw - nextProj.sample.yaw));
     if (Math.abs(nextProj.lateralX) > wallLimit) {
       const wallSign = Math.sign(nextProj.lateralX);
       const excess = Math.abs(nextProj.lateralX) - wallLimit;

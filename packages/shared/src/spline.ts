@@ -589,17 +589,35 @@ export function measureControlPointsLength(controlPoints: TrackControlPoint[]): 
 // panels and the controller. Circuits without it keep their legacy values (Arcade).
 /** Vertex and barrier panel spacing along a unified guardrail, metres. */
 export const GUARDRAIL_STEP_M = 4;
-/** Controller centre limit sits this far inside the unified face. P3-03 replaces it with chassis clearance. */
-const CENTRE_CLEARANCE_M = 0.15;
 
 /** Inner face of the guardrail, metres beyond halfWidth. Rapier builds its wall here. */
 export function guardrailInset(circuit: Pick<CircuitDef, 'wallFaceInset'>): number {
   return circuit.wallFaceInset ?? 0.8;
 }
 
-/** Controller centre limit, metres beyond halfWidth. */
-export function centreLimitInset(circuit: Pick<CircuitDef, 'wallFaceInset'>): number {
-  return circuit.wallFaceInset === undefined ? 0.65 : circuit.wallFaceInset - CENTRE_CLEARANCE_M;
+/**
+ * Rounded chassis box as Rapier builds it: half extents of the outer shape and its border radius.
+ * The collider and the controller clamp both read this, so they cannot drift apart.
+ */
+export function chassisBox(size: Vec3): { halfX: number; halfZ: number; radius: number } {
+  return { halfX: Math.max(0.55, size.x * 0.45), halfZ: Math.max(0.95, size.z * 0.45), radius: 0.16 };
+}
+
+/**
+ * Lateral reach of the chassis from its centre against a wall whose normal is `angle` away from the
+ * chassis width axis. Zero angle gives halfX; a sideways car gives halfZ.
+ */
+export function chassisLateralSupport(size: Vec3, angle: number): number {
+  const { halfX, halfZ, radius } = chassisBox(size);
+  return (halfX - radius) * Math.abs(Math.cos(angle)) + (halfZ - radius) * Math.abs(Math.sin(angle)) + radius;
+}
+
+/**
+ * Controller centre limit, metres beyond halfWidth. Formula: the unified face minus the chassis reach at
+ * the current yaw. Arcade ignores `lateralSupport` and keeps its legacy 0.65 m.
+ */
+export function centreLimitInset(circuit: Pick<CircuitDef, 'wallFaceInset'>, lateralSupport: number): number {
+  return circuit.wallFaceInset === undefined ? 0.65 : circuit.wallFaceInset - lateralSupport;
 }
 
 /** Vertex count around a closed loop of `length` metres. `legacy` is the Arcade count. */

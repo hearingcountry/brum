@@ -5,8 +5,8 @@
 | Bagian | Kondisi |
 |---|---|
 | Permainan | Tujuh trek dengan aturan Arcade. Formula Fiktif sudah dapat dimainkan. Pemilih mode Formula belum tersedia. |
-| Prioritas | **Siap ditinjau · [P3-02](docs/roadmap/P3.md#p3-02)**. Muka dalam dinding Formula kini satu definisi untuk Rapier, panel dan batas pengendali. Uji kamera di browser belum dilakukan, jadi belum dicentang. |
-| Masalah terbuka | Sasis menembus bidang dinding hingga 1,77 m dalam audit. Nitro aktif dan pemicu rambu 100/50 m tidak bekerja di Formula Fiktif. Panel pembatas Formula menutupi sekitar 81 % tiap sisi; celahnya belum diuji di kamera (P3-02). |
+| Prioritas | **[P3-03](docs/roadmap/P3.md#p3-03) selesai di Node**. Batas pusat pengendali kini mengikuti lebar, panjang dan yaw sasis. Penetrasi audit 0 sampai 0,0003 m. **Siap ditinjau: [P3-02](docs/roadmap/P3.md#p3-02)**, uji kamera di browser belum dilakukan. Rasa berkendara dan kamera P3-03 di browser belum diuji. |
+| Masalah terbuka | Mobil yang disetir −1 menempel dinding kiri dan melambat sekitar 2,4 m/s. Ini sama sebelum dan sesudah P3-03; kontak dinding masih memangkas kecepatan 4 % tiap langkah (P3-08). Nitro aktif dan pemicu rambu 100/50 m tidak bekerja di Formula Fiktif. Panel pembatas Formula menutupi sekitar 81 % tiap sisi; celahnya belum diuji di kamera (P3-02). |
 | Peta | [P4](docs/roadmap/P4.md) mencakup dua studi rute. Jalur penghubung belum diverifikasi. |
 | Infrastruktur | Rekor lokal. ID D1 masih contoh. Klasemen produksi belum diverifikasi. |
 
@@ -14,9 +14,31 @@
 
 1. Ikuti [panduan setup dan serah terima](docs/PANDUAN-DEVELOPER.md). Jalankan `pnpm roadmap`.
 2. Baca [audit mode](docs/AUDIT-MODE-BALAP.md) dan buka [P3](docs/roadmap/P3.md). Jalankan `node scripts/geo/audit-race.cjs`.
-3. Tinjau P3-02 di browser: kamera kejar dan pengemudi, serta celah panel di lurusan, tikungan dan finis. Setelah itu kerjakan P3-03. Perbarui status di tabel ini ketika mulai dan simpan bukti di riwayat.
+3. Tinjau P3-02 dan P3-03 di browser: kamera kejar dan pengemudi, celah panel di lurusan, tikungan dan finis, serta menempel di dinding kiri dan kanan. Perbarui status di tabel ini ketika mulai dan simpan bukti di riwayat.
 
 ## Riwayat pekerjaan
+
+### 27 Desember 2026 · P3-03 · Batas pengendali sesuai sasis · Selesai
+
+- Tujuan dan batas pekerjaan — Batas pusat kendaraan di Formula Fiktif kini memperhitungkan lebar, panjang dan yaw sasis, sehingga sasis tidak lagi menembus dinding. Collider Rapier dan batas pengendali memakai satu definisi kotak sasis. Arcade tidak berubah. Uji kamera, rasa berkendara dan HP belum dikerjakan. P3-04 belum dimulai.
+- Revisi awal dan cara reproduksi — Commit `13351eb` (P3-02), cabang `feat/p3-03-chassis-clamp`. `node scripts/geo/audit-race.cjs` dari akar repo: Rapier aktif, LCGC solo, senja, gas penuh, 720 langkah pada 60 Hz. Sebelum perubahan, penetrasi audit sama dengan dukungan sasis dikurangi 0,15 m: sudut 24° memberi 1,44 − 0,15 = 1,29 m, sudut 64° memberi 1,91 − 0,15 = 1,76 m. LCGC berukuran 1,88 × 3,95 m, jadi setengah lebar 0,846 m, setengah panjang 1,778 m, radius 0,16 m.
+- Penyebab yang dikonfirmasi — Pengendali membatasi **pusat** kendaraan pada muka dikurangi 0,15 m tanpa suku sasis. Saat mobil berputar, sisi panjang kotak menjangkau dinding dan melewati batas itu. Penetrasi naik mengikuti dukungan pada yaw relatif terhadap jalan. Dalam balapan solo, posisi Rapier ditimpa dari pengendali setiap langkah dan hasil Rapier hanya dibaca untuk kecepatan saat ada lawan dalam 4,5 m, jadi dinding Rapier tidak menahan mobil. Penahan sebenarnya adalah pengendali.
+- Yang disingkirkan — (1) Bentuk collider: setengah ukuran dan radius Rapier cocok dengan rumus ke 3·10⁻⁸ m pada seluruh putaran yaw, dan dinding tetap di 8,80 m. (2) Radius membulat: sudah termasuk dalam dukungan 0,16 m, bukan sebab. (3) Nitro: tetap hanya 0,03 m (P3-02). (4) Kemudi nol: mobil menyimpang ke kiri karena lurus pertama menikung sekitar 6,5° dalam 120 m. Itu menyebabkan sentuhan sekitar 3,5 s, tetapi penetrasi besar terjadi karena yaw saat menempel, bukan karena simpangan itu sendiri.
+- Perubahan dan berkas utama — `packages/shared/src/spline.ts` menambah `chassisBox` (setengah ukuran dan radius), `chassisLateralSupport(size, angle)`, dan `centreLimitInset(circuit, lateralSupport)`. Formula memakai muka dikurangi dukungan. Arcade tetap 0,65 m dan mengabaikan argumen. Konstanta `CENTRE_CLEARANCE_M` dihapus. `VehicleController` memakai batas itu dengan yaw saat klem. `RapierWorld` membangun collider dari `chassisBox` yang sama, nilainya tidak berubah. `scripts/geo/wall-contact.cjs` memanggil `chassisLateralSupport` lewat `wallOverlap`. Rumusnya identik secara aljabar, jadi metrik tidak berubah. `tests/regression.cjs` mendapat lima tes baru. **Satu assertion lama diubah:** `centreLimitInset(formula)` dulu harus 0,65 (muka 0,8 dikurangi 0,15 placeholder yang disebut P3-02 akan diganti P3-03). Sekarang diuji sebagai muka dikurangi dukungan (`centreLimitInset(formula, 0,5) = 0,3`). Nilai Arcade tidak berubah.
+- Hasil sebelum → sesudah — Dua pengulangan tiap sisi, angka mentah. Pengulangan 1 dan 2 identik di kedua pihak (`diff` kosong). Angka sebelum sama dengan entri P3-02 di bawah.
+
+| Setir | Nitro | Frame kontak >1 cm (run 1 / run 2) | Penetrasi maks (m) (run 1 / run 2) | Simpangan terjauh (m) |
+|---|---|---:|---:|---:|
+| −1 | mati | 354 / 354 → 0 / 0 | 1,300278 / 1,300278 → 0 / 0 | −5,450051 → −4,708759 |
+| −1 | hidup | 364 / 364 → 0 / 0 | 1,266821 / 1,266821 → 0 / 0 | −5,450051 → −4,720116 |
+| +1 | mati | 152 / 152 → 0 / 0 | 1,764331 / 1,764331 → 5,6·10⁻⁸ / 5,6·10⁻⁸ | 9,506399 → 8,658400 |
+| +1 | hidup | 169 / 169 → 0 / 0 | 1,766575 / 1,766575 → 0,000284 / 0,000284 | 7,619302 → 7,433078 |
+
+  Frame kontak sekarang nol karena klem mencegah penetrasi di atas 1 cm, bukan karena tidak ada sentuhan. Frame yang menempel (penetrasi di sekitar nol) tetap ada. Simpangan berubah karena pusat mobil ditahan lebih dalam saat yaw besar. Kecepatan (m/s) pada 6 s / 8 s / 9,3 s, sebelum → sesudah, satu jalur uji dengan gas penuh: −1 mati 2,4 / 2,4 / 2,4 → 2,4 / 2,4 / 2,4; −1 hidup 2,4 / 2,4 / 2,4 → sama; +1 mati 23,4 / 12,0 / 1,5 → 22,3 / 11,0 / 19,6; +1 hidup 22,2 / 12,0 / 1,6 → 21,4 / 11,0 / 19,6. Mobil +1 yang sebelumnya tertahan di dinding pada 9,3 s kini melaju lagi. Tes regresi tanpa gas tidak menunjukkan kenaikan kecepatan.
+- Arcade tidak berubah — Jejak pengendali enam sirkuit Arcade × dua kendaraan (LCGC dan bajaj), 900 langkah, tiga AI, dengan input tetap dan `Math.random` diganti generator bersemai karena item memakai acaknya. Berkas JSON sebelum dan sesudah **identik byte per byte** (SHA-256 awal `04e5fec1…`). Penangkapan collider Rapier dan bagian visual pembatas untuk enam sirkuit Arcade juga identik byte per byte.
+- Pemeriksaan dan lingkungan — `npm test`: `ℹ tests 29`, `ℹ pass 29`, `ℹ fail 0` (24 lama, 5 baru). `npm run typecheck` lulus untuk shared, web dan worker. `npm run build` lulus. Mutasi: mengembalikan batas lama membuat empat tes P3-01 gagal dengan penetrasi 1,30 m, tes gesekan sejajar gagal 0,76 m, tes lawan gagal 0,78 m, dan tes reset gagal. Tes collider tetap lulus karena tidak bergantung pada pengendali. Node v24.11.1 di Windows.
+- Belum diuji, risiko atau hambatan — **Belum diuji di browser: rasa berkendara saat menempel dinding, kamera kejar dan pengemudi, serta HP.** Angka penetrasi adalah estimasi geometri, bukan kedalaman kontak solver. Karena klem sekarang memakai rumus yang sama, pengukuran audit kurang independen dari kode; bukti independennya adalah tes collider Rapier. Saat yaw besar, batas pusat lebih dalam, sehingga pemangkasan kecepatan oleh kontak dinding bisa lebih sering. Ini belum diukur terpisah. Mobil −1 yang menempel kiri tetap melambat ke sekitar 2,4 m/s, sama seperti sebelum perubahan. Itu urusan P3-08. Celah panel belum diputuskan (P3-02).
+- Langkah berikutnya — Uji di browser: mobil menempel dinding kiri dan kanan dengan dan tanpa lawan, kecepatan terhadap lintasan lama, serta kamera kejar dan pengemudi (P3-02 dan P3-03). P3-04 dimulai setelah itu.
 
 ### 27 Desember 2026 · P3-02 · Muka dalam dinding dari sampel yang sama · Siap ditinjau
 
