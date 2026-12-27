@@ -1343,3 +1343,202 @@ test('P3-09 Arcade unchanged: Formula boards exist only in Formula mode on formu
   }
   assert.equal(shared.BRAKE_BOARD.latMs2, 12, 'the target uses the P3 study assumption, unchanged');
 });
+
+// P3-10 · release check. Two laps with seven rivals, a reset 30 s after the green flag, the finish, then the records
+// and ghost are saved and reloaded. Every CIRCUITS entry runs in Arcade; formula-fiktif also runs in Formula.
+const P310_DT = 1 / 60;
+const P310_RESET_AT_TICK = 60 * 30;  // racing ticks after the green flag
+const P310_RESET_SPEED_MS = 12;      // VehicleController.resetToTrack sets this speed and nothing faster
+const P310_ARCADE_IDS = load('packages/shared/src/index.ts').CIRCUITS.map(c => c.id);
+const P310_PROFILE_KEY = 'brum-profile-geo-v2';
+const ghostKey = key => `brum-ghost-geo-v2-${key}`;
+
+// Each (mode, circuit) race runs once. The per-circuit test and the key test share the result.
+const p310Runs = new Map();
+function p310Race(circuitId, mode) {
+  const key = `${mode}|${circuitId}`;
+  if (!p310Runs.has(key)) p310Runs.set(key, runP310Race(circuitId, mode));
+  return p310Runs.get(key);
+}
+
+// Item boxes and traffic draw from Math.random, so each race uses a fixed seed and repeats exactly.
+function seededRandom(seed) {
+  let a = seed;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+async function runP310Race(circuitId, mode) {
+  const shared = load('packages/shared/src/index.ts');
+  const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
+  const { AiRacerManager } = load('apps/web/src/engine/AiRacer.ts');
+  const engine = new RaceEngine();
+  const weatherId = shared.getCircuit(circuitId).defaultWeather;
+  const label = `${mode} on ${circuitId}`;
+  const realRandom = Math.random;
+  Math.random = seededRandom(12345);
+  try {
+    await engine.startRace({ circuitId, mode, vehicleId: 'bajaj-turbo', aiCount: 7, weatherId });
+    const state = engine.getState();
+    const player = state.racers[state.playerIndex];
+    const { spline } = state;
+    const sectorCount = state.circuit.sectors.length;
+    const driver = new AiRacerManager();
+    driver.reset([player], player);
+    const sectorSeq = [];
+    let racingTicks = 0, reset = null;
+    for (let tick = 0; state.phase !== 'finished'; tick++) {
+      assert.ok(tick < 60 * 400, `${label}: not finished after 400 s`);
+      const racing = state.phase === 'racing';
+      const before = { splineS: player.splineS, lapProgress: player.lapProgress, lap: player.lap,
+        laps: player.lapTimesMs.length, sector: player.sectorIndex, speedMs: player.speedMs };
+      const resetNow = racing && racingTicks === P310_RESET_AT_TICK;
+      const input = driver.computeInput(player, { ...state, player, onEmitToast() {} }, P310_DT);
+      engine.setInput(resetNow ? { ...input, resetJustPressed: true } : input);
+      engine.step(P310_DT);
+      if (racing) racingTicks++;
+      if (resetNow) {
+        const world = spline.worldPos(player.splineS, 0, 0);
+        reset = { splineS: player.splineS, speedBefore: before.speedMs, speedAfter: player.speedMs,
+          lapProgressDelta: player.lapProgress - before.lapProgress, lapDelta: player.lap - before.lap,
+          lapsDelta: player.lapTimesMs.length - before.laps, lateralX: player.lateralX,
+          offCentreM: Math.hypot(player.pos.x - world.x, player.pos.z - world.z) };
+        assert.ok(before.speedMs > P310_RESET_SPEED_MS, `${label}: reset pressed at ${before.speedMs} m/s, not at speed`);
+        assert.ok(Math.abs(player.splineS - before.splineS) < 1e-6, `${label}: reset moved the spline position`);
+        assert.ok(player.splineS >= 0 && player.splineS < spline.length, `${label}: spline position ${player.splineS} out of range`);
+        assert.ok(reset.offCentreM < 0.5 && Math.abs(reset.lateralX) < 0.5, `${label}: reset off the centreline by ${reset.offCentreM} m`);
+        assert.ok(player.speedMs <= P310_RESET_SPEED_MS + 1e-6, `${label}: reset speed ${player.speedMs} m/s is above the reset speed`);
+        assert.equal(reset.lapProgressDelta, 0, `${label}: reset changed lap progress`);
+        assert.equal(reset.lapDelta, 0, `${label}: reset changed the lap`);
+        assert.equal(reset.lapsDelta, 0, `${label}: reset changed the lap times`);
+      } else if (racing) {
+        // Projection is nearest-sample with a refinement clamped to one sample step, so one step of error is allowed.
+        const ds = spline.deltaS(before.splineS, player.splineS);
+        const slack = Math.max(before.speedMs, player.speedMs) * P310_DT + spline.stepS;
+        assert.ok(Math.abs(ds) <= slack, `${label}: progress jumped ${ds.toFixed(2)} m on racing tick ${racingTicks}`);
+        assert.ok(player.lapProgress >= before.lapProgress - spline.stepS, `${label}: lap progress went backwards`);
+        if (player.sectorIndex !== before.sector) {
+          assert.equal(player.sectorIndex, (before.sector + 1) % sectorCount,
+            `${label}: sector ${before.sector} jumped to ${player.sectorIndex} on racing tick ${racingTicks}`);
+          sectorSeq.push(player.sectorIndex);
+        }
+      }
+    }
+    return { circuitId, mode, weatherId, laps: state.totalLaps, sectorCount, totalRacers: state.racers.length,
+      player: { ...player, lapTimesMs: [...player.lapTimesMs], sectorBestMs: [...player.sectorBestMs] },
+      finishMs: player.finishTimeMs, sectorSeq, reset, ghost: engine.getRecordedGhost() };
+  } finally {
+    Math.random = realRandom;
+    engine.dispose();
+  }
+}
+
+function assertP310Run(run) {
+  const label = `${run.mode} on ${run.circuitId}`;
+  assert.equal(run.laps, 2, `${label}: two laps`);
+  assert.equal(run.totalRacers, 8, `${label}: player and seven rivals`);
+  assert.equal(run.player.finished, true, `${label}: finished`);
+  assert.equal(run.player.lapTimesMs.length, 2, `${label}: lap times ${run.player.lapTimesMs}`);
+  assert.ok(run.player.lapTimesMs.every(ms => ms > 0), `${label}: lap times ${run.player.lapTimesMs}`);
+  assert.equal(run.player.lapTimesMs[0] + run.player.lapTimesMs[1], run.finishMs, `${label}: finish is not the sum of the laps`);
+  assert.ok(run.sectorSeq.length >= 2 * run.sectorCount - 1, `${label}: only ${run.sectorSeq.length} sector changes`);
+  assert.ok(run.player.sectorBestMs.every(ms => ms > 0), `${label}: a sector split is missing ${run.player.sectorBestMs}`);
+  assert.equal(run.ghost.at(-1).timeMs, run.finishMs, `${label}: ghost does not end at the finish`);
+  assert.ok(run.reset, `${label}: reset was not pressed`);
+  assert.equal(run.player.vehicleId, run.mode === 'formula' ? 'formula-openwheel' : 'bajaj-turbo', `${label}: vehicle`);
+}
+
+function recordP310(store, run) {
+  return store.recordRaceResult({ circuitId: run.circuitId, player: run.player, totalRacers: run.totalRacers,
+    finishTimeMs: run.finishMs, maxStuntCombo: 0, itemHits: 0, spin360Takedowns: 0, weatherId: run.weatherId,
+    ghostFrames: run.ghost, mode: run.mode, laps: run.laps });
+}
+
+async function checkP310Records(circuitId, mode) {
+  const { ProgressionStore, recordKey } = load('apps/web/src/storage/ProgressionStore.ts');
+  const run = await p310Race(circuitId, mode);
+  assertP310Run(run);
+  storageMock();
+  try {
+    const store = new ProgressionStore();
+    const key = recordKey(circuitId, { mode, laps: run.laps });
+    const outcome = recordP310(store, run);
+    assert.equal(outcome.isNewPb, true, 'first finish is a PB');
+    assert.equal(outcome.ghostSaved, true, 'PB ghost saved');
+    assert.equal(store.getProfile().bestTimesMs[key], run.finishMs);
+    const reloaded = new ProgressionStore();
+    const p = reloaded.getProfile();
+    assert.equal(p.bestTimesMs[key], run.finishMs, 'PB reloaded from its key');
+    assert.equal(p.localLeaderboard[key][0].lapMs, run.finishMs, 'leaderboard reloaded from its key');
+    const ghost = reloaded.loadGhost(circuitId, run.player.vehicleId, run.weatherId, { mode, laps: run.laps });
+    assert.ok(ghost, 'ghost reloaded from its key');
+    assert.equal(ghost[0].timeMs, run.ghost[0].timeMs, 'ghost reloaded starts at its first recorded frame');
+    assert.equal(ghost.length, run.ghost.length > 2400 ? 2400 : run.ghost.length, 'ghost reloaded with its saved frame count');
+    assert.equal(ghost.at(-1).timeMs, run.finishMs, 'ghost reloaded ends at the finish');
+  } finally {
+    delete global.window;
+  }
+}
+
+for (const circuitId of P310_ARCADE_IDS) {
+  test(`P3-10 Arcade ${circuitId}: two laps with seven rivals, a reset, the finish, then PB and ghost reload`, async () => {
+    await checkP310Records(circuitId, 'arcade');
+  });
+}
+
+test('P3-10 Formula formula-fiktif: two laps with seven rivals, a reset, the finish, then PB and ghost reload', async () => {
+  await checkP310Records('formula-fiktif', 'formula');
+});
+
+test('P3-10 key separation: a Formula finish touches no Arcade key and an Arcade finish touches no Formula key', async () => {
+  const { ProgressionStore, recordKey } = load('apps/web/src/storage/ProgressionStore.ts');
+  const id = 'formula-fiktif';
+  const arcade = await p310Race(id, 'arcade');
+  const formula = await p310Race(id, 'formula');
+  assertP310Run(arcade);
+  assertP310Run(formula);
+  const arcadeKey = recordKey(id, { mode: 'arcade', laps: 2 });
+  const formulaKey = recordKey(id, { mode: 'formula', laps: 2 });
+  assert.equal(arcadeKey, id, 'Arcade key is the plain circuit id');
+  assert.notEqual(formulaKey, arcadeKey);
+  // Each order: the first finish is saved, then the second. Nothing the first one owns may change.
+  for (const [first, second, firstKey, secondKey] of [[arcade, formula, arcadeKey, formulaKey], [formula, arcade, formulaKey, arcadeKey]]) {
+    const label = `${first.mode} then ${second.mode}`;
+    const values = storageMock();
+    try {
+      const store = new ProgressionStore();
+      recordP310(store, first);
+      assert.equal(store.getProfile().bestTimesMs[secondKey], undefined, `${label}: first finish wrote the other mode's best`);
+      assert.equal(values.has(ghostKey(secondKey)), false, `${label}: first finish wrote the other mode's ghost`);
+      const owned = () => JSON.stringify([store.getProfile().bestTimesMs[firstKey], store.getProfile().bestMedals[firstKey],
+        store.getProfile().localLeaderboard[firstKey], values.get(ghostKey(firstKey)) ?? null]);
+      const before = owned();
+      const storedBefore = new Map(values);
+      recordP310(store, second);
+      assert.equal(owned(), before, `${label}: second finish changed the first mode's records or ghost`);
+      const changed = [...values.keys()].filter(k => values.get(k) !== storedBefore.get(k));
+      for (const k of changed) assert.ok(k === P310_PROFILE_KEY || k === ghostKey(secondKey), `${label}: wrote ${k}`);
+      assert.equal(store.getProfile().bestTimesMs[secondKey], second.finishMs, `${label}: second best under its key`);
+
+      const reloaded = new ProgressionStore();
+      const p = reloaded.getProfile();
+      assert.equal(p.bestTimesMs[arcadeKey], arcade.finishMs, `${label}: Arcade best after reload`);
+      assert.equal(p.bestTimesMs[formulaKey], formula.finishMs, `${label}: Formula best after reload`);
+      assert.equal(p.localLeaderboard[arcadeKey].length, 1, `${label}: Arcade leaderboard after reload`);
+      assert.equal(p.localLeaderboard[formulaKey].length, 1, `${label}: Formula leaderboard after reload`);
+      const arcadeGhost = reloaded.loadGhost(id, arcade.player.vehicleId, arcade.weatherId, { mode: 'arcade', laps: 2 });
+      const formulaGhost = reloaded.loadGhost(id, formula.player.vehicleId, formula.weatherId, { mode: 'formula', laps: 2 });
+      assert.equal(arcadeGhost.at(-1).timeMs, arcade.finishMs, `${label}: Arcade ghost after reload`);
+      assert.equal(formulaGhost.at(-1).timeMs, formula.finishMs, `${label}: Formula ghost after reload`);
+      // Each mode's ghost is invisible to the other mode's scope, even with the other car asked for.
+      assert.equal(reloaded.loadGhost(id, formula.player.vehicleId, formula.weatherId, { mode: 'arcade', laps: 2 }), null, `${label}: Formula car against Arcade ghost`);
+      assert.equal(reloaded.loadGhost(id, arcade.player.vehicleId, arcade.weatherId, { mode: 'formula', laps: 2 }), null, `${label}: Arcade car against Formula ghost`);
+    } finally {
+      delete global.window;
+    }
+  }
+});
