@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { VEHICLES_BY_ID, type VehicleId } from '@brum/shared';
+import { FORMULA_BODY, VEHICLES_BY_ID, type VehicleId } from '@brum/shared';
 
 export interface Cockpit {
   vehicleId: VehicleId;
@@ -45,11 +45,27 @@ export function buildCockpit(vehicleId: VehicleId): Cockpit {
 
   const rider = vehicleId === 'ojol-gacor' || vehicleId === 'matic-emak';
   const bajaj = vehicleId === 'bajaj-turbo';
+  const formula = vehicleId === 'formula-openwheel';
   const sleeve = vehicleId === 'matic-emak' ? '#ec5f9d' : vehicleId === 'ojol-gacor' ? '#149a3c' : '#c96a2b';
   const skin = '#b47a52', black = '#17181d', chrome = '#b9c0c8';
   const wheel = new THREE.Group();
 
-  if (rider || bajaj) {
+  if (formula) {
+    // Open cockpit: world points converted to camera space, where the eye is the origin and -Z is forward.
+    const eye = VEHICLES_BY_ID[vehicleId].cockpitEye!;
+    const pt = (x: number, y: number, z: number): Vec => [x, y - eye.heightM, -(z - eye.forwardM)];
+    const { tubFrontM, tubBackM, tubTopM, tubHalfWidthM, noseTipM, noseTopM, haloFrontM, haloBackM, haloTopM, haloHalfWidthM } = FORMULA_BODY;
+    for (const side of [-1, 1]) {
+      bar(root, pt(side * tubHalfWidthM, tubTopM, tubBackM), pt(side * tubHalfWidthM, tubTopM, tubFrontM), 0.03, colors.primary);
+      bar(root, pt(side * haloHalfWidthM, haloTopM, haloFrontM), pt(side * haloHalfWidthM, tubTopM, haloBackM), 0.022, black);
+    }
+    bar(root, pt(-haloHalfWidthM, haloTopM, haloFrontM), pt(haloHalfWidthM, haloTopM, haloFrontM), 0.026, black);
+    box(root, [0.36, 0.04, noseTipM - tubFrontM], colors.primary, pt(0, noseTopM - 0.02, (noseTipM + tubFrontM) / 2));
+    wheel.position.set(...pt(0, 0.5, 0.3));
+    add(wheel, new THREE.TorusGeometry(0.15, 0.022, 10, 36), black, [0, 0, 0]);
+    box(wheel, [0.3, 0.03, 0.02], black, [0, 0, 0]);
+    ball(wheel, 0.04, colors.accent, [0, 0, 0.01]);
+  } else if (rider || bajaj) {
     wheel.position.set(0, -0.31, -0.9);
     bar(wheel, [-0.48, 0.02, 0.06], [0.48, 0.02, 0.06], 0.022, chrome);
     for (const side of [-1, 1]) {

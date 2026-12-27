@@ -599,7 +599,11 @@ export function guardrailInset(circuit: Pick<CircuitDef, 'wallFaceInset'>): numb
  * Rounded chassis box as Rapier builds it: half extents of the outer shape and its border radius.
  * The collider and the controller clamp both read this, so they cannot drift apart.
  */
-export function chassisBox(size: Vec3): { halfX: number; halfZ: number; radius: number } {
+export function chassisBox(
+  size: Vec3,
+  colliderHalf?: { x: number; z: number },
+): { halfX: number; halfZ: number; radius: number } {
+  if (colliderHalf) return { halfX: colliderHalf.x, halfZ: colliderHalf.z, radius: 0.16 };
   return { halfX: Math.max(0.55, size.x * 0.45), halfZ: Math.max(0.95, size.z * 0.45), radius: 0.16 };
 }
 
@@ -607,8 +611,8 @@ export function chassisBox(size: Vec3): { halfX: number; halfZ: number; radius: 
  * Lateral reach of the chassis from its centre against a wall whose normal is `angle` away from the
  * chassis width axis. Zero angle gives halfX; a sideways car gives halfZ.
  */
-export function chassisLateralSupport(size: Vec3, angle: number): number {
-  const { halfX, halfZ, radius } = chassisBox(size);
+export function chassisLateralSupport(size: Vec3, angle: number, colliderHalf?: { x: number; z: number }): number {
+  const { halfX, halfZ, radius } = chassisBox(size, colliderHalf);
   return (halfX - radius) * Math.abs(Math.cos(angle)) + (halfZ - radius) * Math.abs(Math.sin(angle)) + radius;
 }
 

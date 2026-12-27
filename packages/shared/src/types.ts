@@ -28,7 +28,8 @@ export type VehicleId =
   | 'pajeroner-strobo'
   | 'ojol-gacor'
   | 'lcgc-scbd'
-  | 'sound-horeg';
+  | 'sound-horeg'
+  | 'formula-openwheel';
 
 export type ItemId =
   | 'gas-melon'
@@ -306,6 +307,8 @@ export interface VehiclePhysicsTuning {
   nitroEfficiency: number;
   /** Collider/visual full dimensions (width, height, length in meters) */
   chassisSize: Vec3;
+  /** Half extents of the rounded collision box (x: half width, z: half length). Absent: chassisBox from chassisSize. */
+  colliderHalf?: { x: number; z: number };
 }
 
 export interface VehicleColors {
@@ -331,6 +334,8 @@ export interface VehicleDef {
   physicsTuning: VehiclePhysicsTuning;
   colors: VehicleColors;
   unlockCostCoins: number;
+  /** Bumper camera eye, metres forward of and above the car origin. Absent: Arcade's 1.4 m and 1.25 m. */
+  cockpitEye?: { forwardM: number; heightM: number };
 }
 
 export interface VehicleInput {

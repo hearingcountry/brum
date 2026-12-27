@@ -340,6 +340,7 @@ export class RapierWorld {
     yaw: number,
     chassisSize: Vec3,
     massKg: number,
+    colliderHalf?: { x: number; z: number },
   ): void {
     if (!this.rapier || !this.world) return;
     const R = this.rapier;
@@ -351,7 +352,7 @@ export class RapierWorld {
     }
 
     // Same box the controller clamps against (chassisBox in shared), so the wall stops where the clamp does.
-    const { halfX, halfZ, radius: borderRadius } = chassisBox(chassisSize);
+    const { halfX, halfZ, radius: borderRadius } = chassisBox(chassisSize, colliderHalf);
     const halfY = Math.max(0.45, chassisSize.y * 0.42);
 
     const bodyDesc = R.RigidBodyDesc.dynamic()

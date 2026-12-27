@@ -877,7 +877,8 @@ test('P3-05 playthrough: Arcade and Formula finishes on formula-fiktif save unde
     assert.equal(p.localLeaderboard[arcadeKey].length, 1);
     assert.equal(p.localLeaderboard[formulaKey].length, 1);
     assert.equal(reloaded.loadGhost(id, 'bajaj-turbo', 'dusk', { mode: 'arcade' }).at(-1).timeMs, arcade.finishMs);
-    assert.equal(reloaded.loadGhost(id, 'bajaj-turbo', 'dusk', { mode: 'formula' }).at(-1).timeMs, formula.finishMs);
+    // P3-07: Formula races run the open-wheel car, so its ghost is saved for that car, not the requested bajaj.
+    assert.equal(reloaded.loadGhost(id, formula.player.vehicleId, 'dusk', { mode: 'formula' }).at(-1).timeMs, formula.finishMs);
   } finally {
     delete global.window;
   }
@@ -994,4 +995,155 @@ test('P3-06 Arcade, Formula, Arcade: each menu choice starts that mode, with the
   } finally {
     engine.dispose();
   }
+});
+
+// P3-07 · open-wheel Formula car. Dimensions and eye point come from vehicles.ts (FORMULA_WHEELS, FORMULA_BODY, cockpitEye).
+const FORMULA_CAR = 'formula-openwheel';
+const ARCADE_IDS = ['bajaj-turbo', 'angkot-lyn', 'ojol-gacor', 'matic-emak', 'tahu-bulat', 'lcgc-scbd', 'pajeroner-strobo', 'sound-horeg'];
+const CAMERA_LOOK_M = 28;   // CameraRig bumper look target: 28 m ahead ...
+const CAMERA_LOOK_Y_M = 1.1; // ... and 1.1 m above the origin, before the pitch term
+const MIN_BUMPER_HALF_FOV_DEG = 30; // bumper FOV is at least 56 + 4 = 60 degrees vertical
+
+test('P3-07 Arcade roster is unchanged: same eight IDs in order, same default unlocks, no P3-07 fields', () => {
+  const shared = load('packages/shared/src/index.ts');
+  assert.deepEqual(shared.VEHICLES.map(v => v.id), ARCADE_IDS);
+  assert.deepEqual(shared.DEFAULT_UNLOCKED_VEHICLES, ['bajaj-turbo', 'angkot-lyn', 'ojol-gacor', 'matic-emak']);
+  for (const v of shared.VEHICLES) {
+    assert.equal(v.physicsTuning.colliderHalf, undefined, `${v.id} keeps the chassisBox collider`);
+    assert.equal(v.cockpitEye, undefined, `${v.id} keeps the Arcade bumper camera`);
+  }
+});
+
+test('P3-07 Formula car: its own ID, offered only through Formula, and Arcade refuses it in the engine', async () => {
+  const shared = load('packages/shared/src/index.ts');
+  const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
+  assert.ok(shared.VEHICLES_BY_ID[FORMULA_CAR], 'the car is in VEHICLES_BY_ID');
+  assert.ok(!shared.VEHICLES.some(v => v.id === FORMULA_CAR), 'the car is not in the Arcade list');
+  assert.deepEqual(shared.modesForCircuit('formula-fiktif'), ['arcade', 'formula']);
+  assert.equal(shared.vehicleForMode('formula', 'bajaj-turbo'), FORMULA_CAR, 'Formula runs the car whatever was asked');
+  assert.equal(shared.vehicleForMode('formula', FORMULA_CAR), FORMULA_CAR);
+  assert.throws(() => shared.vehicleForMode('arcade', FORMULA_CAR), /only raced in Formula/);
+  for (const id of ARCADE_IDS) assert.equal(shared.vehicleForMode('arcade', id), id);
+  const engine = new RaceEngine();
+  try {
+    await engine.startRace({ circuitId: 'formula-fiktif', mode: 'formula', vehicleId: 'bajaj-turbo', weatherId: 'dusk', aiCount: 3 });
+    const formulaRacers = engine.getState().racers;
+    assert.deepEqual(formulaRacers.map(r => r.vehicleId), [FORMULA_CAR, FORMULA_CAR, FORMULA_CAR, FORMULA_CAR]);
+    assert.equal(new Set(formulaRacers.map(r => r.id)).size, formulaRacers.length, 'Formula racer ids are unique');
+    await assert.rejects(
+      engine.startRace({ circuitId: 'formula-fiktif', mode: 'arcade', vehicleId: FORMULA_CAR, weatherId: 'dusk', aiCount: 0 }),
+      /only raced in Formula/,
+    );
+    await engine.startRace({ circuitId: 'jakarta-scbd', mode: 'arcade', vehicleId: 'lcgc-scbd', weatherId: 'dusk', aiCount: 7 });
+    const arcadeRacers = engine.getState().racers;
+    assert.equal(arcadeRacers.length, 8);
+    assert.ok(arcadeRacers.every(r => r.vehicleId !== FORMULA_CAR), 'no Arcade racer drives the Formula car');
+    assert.ok(arcadeRacers.filter(r => r.id !== 'player').every(r => r.id === `ai-${r.vehicleId}`), 'Arcade AI ids keep their old form');
+  } finally {
+    engine.dispose();
+  }
+});
+
+// Four tyre faces at the wheel positions FORMULA_WHEELS describes (x across the car, z along it).
+function formulaWheelRects(W) {
+  const rects = [];
+  for (const [track, z, tyre] of [[W.frontTrackM, W.wheelbaseM / 2, W.front], [W.rearTrackM, -W.wheelbaseM / 2, W.rear]]) {
+    for (const s of [-1, 1]) rects.push({ cx: s * track / 2, cz: z, hw: tyre.widthM / 2, hr: tyre.radiusM });
+  }
+  return rects;
+}
+
+test('P3-07 open-wheel dimensions: chassis, wheel faces and collision envelope agree', () => {
+  const shared = load('packages/shared/src/index.ts');
+  const def = shared.VEHICLES_BY_ID[FORMULA_CAR];
+  const { chassisSize: size, colliderHalf: half, massKg } = def.physicsTuning;
+  const W = shared.FORMULA_WHEELS, B = shared.FORMULA_BODY;
+  assert.deepEqual(size, { x: 2.0, y: 0.95, z: 5.6 });
+  assert.equal(massKg, 768);
+  assert.deepEqual(half, { x: size.x / 2, z: size.z / 2 }, 'collision box is the full envelope');
+  const rects = formulaWheelRects(W);
+  const outer = Math.max(...rects.map(r => Math.abs(r.cx) + r.hw));
+  assert.ok(2 * outer <= size.x + 1e-9, `overall width with tyres ${(2 * outer).toFixed(3)} m`);
+  assert.ok(rects.every(r => Math.abs(r.cx) + r.hw <= half.x + 1e-9), 'every tyre face is inside the collision box');
+  assert.ok(rects.every(r => Math.abs(r.cz) + r.hr <= half.z + 1e-9), 'every tyre stays inside the length');
+  assert.ok(B.noseTipM <= half.z + 1e-9 && B.noseTipM <= size.z / 2 + 1e-9, 'nose inside the envelope');
+  assert.ok(B.haloTopM <= size.y && B.rearWingTopM <= size.y, 'halo and rear wing inside the height');
+
+  // Rounded collider from the same box Rapier builds. Each tyre corner must lie inside it, at every yaw the wall clamp uses.
+  const { halfX, halfZ, radius: r } = shared.chassisBox(size, half);
+  const corners = rects.flatMap(q => [-1, 1].flatMap(sx => [-1, 1].map(sz => ({ x: q.cx + sx * q.hw, z: q.cz + sz * q.hr }))));
+  for (const c of corners) {
+    const dx = Math.max(0, Math.abs(c.x) - (halfX - r)), dz = Math.max(0, Math.abs(c.z) - (halfZ - r));
+    assert.ok(dx * dx + dz * dz <= r * r + 1e-12, `tyre corner (${c.x.toFixed(3)}, ${c.z.toFixed(3)}) outside the collider`);
+  }
+  for (let deg = -180; deg <= 180; deg++) {
+    const a = deg * Math.PI / 180;
+    const support = shared.chassisLateralSupport(size, a, half);
+    const reach = Math.max(...corners.map(c => Math.abs(c.x * Math.cos(a) + c.z * Math.sin(a))));
+    assert.ok(reach <= support + 1e-9, `yaw ${deg}: tyre reach ${reach.toFixed(4)} above clamp support ${support.toFixed(4)}`);
+  }
+});
+
+test('P3-07 wall contact, no nitro: the open-wheel car keeps peak penetration under 5 cm at steer -1 and +1, two runs each', async () => {
+  const runs = { '-1': [], '1': [] };
+  for (const steer of [-1, 1]) {
+    for (let run = 0; run < 2; run++) {
+      runs[steer].push(await wall.measureWallContact({ steer, nitro: false, vehicleId: FORMULA_CAR, mode: 'formula' }));
+    }
+  }
+  const results = [...runs['-1'], ...runs['1']];
+  wall.checkWallContact(results, { vehicleId: FORMULA_CAR, nitroStates: [false] });
+  for (const r of results) assert.equal(r.mode, 'formula', 'measured under Formula rules');
+  for (const steer of [-1, 1]) {
+    const [a, b] = runs[steer];
+    assert.equal(a.peakPenetrationM, b.peakPenetrationM, `steer ${steer}: peak repeats between runs`);
+    assert.equal(a.contactFrames, b.contactFrames, `steer ${steer}: contact frames repeat between runs`);
+    assert.ok(a.peakPenetrationM <= PENETRATION_TARGET_M, `steer ${steer}: peak penetration ${a.peakPenetrationM} m`);
+  }
+});
+
+test('P3-07 cockpit: the bumper eye is inside the body and the sight line to the look point clears the nose and wings', () => {
+  const shared = load('packages/shared/src/index.ts');
+  const def = shared.VEHICLES_BY_ID[FORMULA_CAR];
+  const B = shared.FORMULA_BODY;
+  const eye = def.cockpitEye;
+  assert.ok(eye, 'the Formula car sets its own eye');
+  // Inside the halo: between its bars front to back, above the tub and below the halo top.
+  assert.ok(eye.forwardM > B.haloBackM && eye.forwardM < B.haloFrontM, `eye z ${eye.forwardM} between halo bars`);
+  assert.ok(eye.heightM > B.tubTopM && eye.heightM < B.haloTopM, `eye y ${eye.heightM} between tub top and halo top`);
+  // Sight line from the eye to the look point. Every forward body top must sit below it.
+  const slope = (CAMERA_LOOK_Y_M - eye.heightM) / CAMERA_LOOK_M;
+  assert.ok(slope > 0, 'the look point is above the eye');
+  const forwardTops = { tubFront: [B.tubFrontM, B.tubTopM], nose: [B.noseTipM, B.noseTopM], frontWing: [B.noseTipM - 0.1, B.frontWingTopM], sidepod: [0.3, 0.33] };
+  for (const [name, [z, top]] of Object.entries(forwardTops)) {
+    const d = z - eye.forwardM;
+    const sightY = eye.heightM + d * slope;
+    assert.ok(top <= sightY, `${name}: top ${top} m above sight line ${sightY.toFixed(3)} m`);
+  }
+  const haloElevation = Math.atan2(B.haloTopM - eye.heightM, B.haloFrontM - eye.forwardM) * 180 / Math.PI;
+  assert.ok(haloElevation > 0 && haloElevation < MIN_BUMPER_HALF_FOV_DEG, `halo bar at ${haloElevation.toFixed(1)}°, inside the frame above the horizon`);
+  const noseBelow = Math.atan2(eye.heightM - B.noseTopM, B.noseTipM - eye.forwardM) * 180 / Math.PI;
+  assert.ok(noseBelow > 0, `nose top ${noseBelow.toFixed(1)}° below the horizon`);
+});
+
+test('P3-07 Worker guard: the open-wheel car is refused by Arcade paths, every Arcade car passes, and runs reject it before any write', async () => {
+  const shared = load('packages/shared/src/index.ts');
+  assert.equal(shared.isArcadeVehicleId('formula-openwheel'), false);
+  assert.equal(shared.isArcadeVehicleId('bajaj-turbo'), true);
+  for (const v of shared.VEHICLES) assert.equal(shared.isArcadeVehicleId(v.id), true, v.id);
+  const { runsRoutes } = load('apps/worker/src/routes/runs.ts');
+  const noDb = { DB: {
+    prepare() { throw new Error('no DB access expected'); },
+    batch() { throw new Error('no DB access expected'); },
+  }};
+  const post = (path, data) => runsRoutes.request(path, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data)
+  }, noDb);
+  const start = await post('/start', { circuitId: 'jakarta-scbd', vehicleId: 'formula-openwheel' });
+  assert.equal(start.status, 400);
+  assert.equal((await start.json()).error, 'INVALID_VEHICLE');
+  const finish = await post('/finish', { sessionId: 's1', driverId: 'd1', nonce: 'n1',
+    circuitId: 'jakarta-scbd', vehicleId: 'formula-openwheel', lapTimesMs: [55000, 60000] });
+  assert.equal(finish.status, 400);
+  assert.equal((await finish.json()).error, 'INVALID_VEHICLE');
 });

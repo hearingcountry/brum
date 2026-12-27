@@ -97,6 +97,18 @@ const AI_PERSONALITIES: Record<VehicleId, AiPersonality> = {
       'Wajan masih ngebul nih bos!',
     ],
   },
+  // Formula rivals share this profile; no ramps or traffic reach them in Formula, so rampAffinity is inert.
+  'formula-openwheel': {
+    preferredLane: 0,
+    skillPace: 1.0,
+    aggression: 0.6,
+    driftSkill: 0.5,
+    rampAffinity: 0,
+    overtakeQuotes: [
+      'Tikungan kami, minggir!',
+      'Ini bukan jalan tol, ini lintasan!',
+    ],
+  },
   'lcgc-scbd': {
     preferredLane: -0.6,
     skillPace: 1.02,
