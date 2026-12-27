@@ -594,3 +594,176 @@ test('Formula chassis clamp: a rival 4 m away on the wall side adds no penetrati
     assertWallTrace(trace, 30, `rival within 4.5 m (${side < 0 ? 'left' : 'right'})`);
   }
 });
+
+// P3-04 · race mode. Arcade is the default; Formula refuses hop, spin, drift boost, nitro, items, ramps, boost pads and traffic.
+const MODE_DT = 1 / 60;
+const NO_INPUT = { throttle: 0, brake: 0, steer: 0, hopHeld: false, hopJustPressed: false, driftBoostJustPressed: false,
+  nitroHeld: false, nitroJustPressed: false, spin360JustPressed: false, itemJustPressed: false, itemBackward: false,
+  airPitch: 0, airRoll: 0, resetJustPressed: false, seq: 0 };
+// Every button held and pressed on every tick, with a gentle weave so the car is not stuck on the centreline.
+const PRESS_ALL = t => ({ ...NO_INPUT, throttle: 1, steer: Math.sin(t / 90) * 0.3, hopHeld: true, hopJustPressed: true,
+  driftBoostJustPressed: true, nitroHeld: true, nitroJustPressed: true, spin360JustPressed: true,
+  itemJustPressed: true, itemBackward: true, seq: t });
+
+// Runs a race to the green flag with no input, then calls onTick(state) after every racing tick fed by input(t).
+async function modeRace({ circuitId, mode, aiCount = 0, ticks, input = () => NO_INPUT, onStart, onTick }) {
+  const shared = load('packages/shared/src/index.ts');
+  const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
+  const engine = new RaceEngine();
+  try {
+    await engine.startRace({ circuitId, mode, vehicleId: 'bajaj-turbo', aiCount,
+      weatherId: shared.getCircuit(circuitId).defaultWeather });
+    const st = engine.getState();
+    for (let t = 0; st.phase !== 'racing'; t++) {
+      assert.ok(t < 400, 'countdown did not end');
+      engine.setInput(NO_INPUT);
+      engine.step(MODE_DT);
+    }
+    if (onStart) onStart(st);
+    for (let t = 0; t < ticks; t++) {
+      engine.setInput(input(t));
+      engine.step(MODE_DT);
+      if (onTick) onTick(st, t);
+    }
+    return st;
+  } finally {
+    engine.dispose();
+  }
+}
+
+test('Race mode: a missing mode is Arcade, bad modes and Formula off formula-fiktif are rejected', async () => {
+  const shared = load('packages/shared/src/index.ts');
+  assert.equal(shared.resolveRaceMode(undefined, 'jakarta-scbd'), 'arcade');
+  assert.equal(shared.resolveRaceMode(null, 'formula-fiktif'), 'arcade');
+  assert.equal(shared.resolveRaceMode('arcade', 'formula-fiktif'), 'arcade');
+  assert.equal(shared.resolveRaceMode('formula', 'formula-fiktif'), 'formula');
+  assert.throws(() => shared.resolveRaceMode('formula', 'jakarta-scbd'), /not enabled on circuit jakarta-scbd/);
+  assert.throws(() => shared.resolveRaceMode('turbo', 'jakarta-scbd'), /Unknown race mode: turbo/);
+  for (const c of shared.CIRCUITS) assert.equal(shared.circuitForMode(c, 'arcade'), c, `${c.id} Arcade view is the circuit itself`);
+  await assert.rejects(modeRace({ circuitId: 'malang-veteran', mode: 'formula', ticks: 1 }), /not enabled on circuit malang-veteran/);
+  // The same rejection must come before any track or Rapier state is built.
+  const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
+  const engine = new RaceEngine();
+  await assert.rejects(engine.setupPreview({ circuitId: 'jogja-malioboro', mode: 'formula', vehicleId: 'bajaj-turbo', weatherId: 'dusk' }), /not enabled/);
+  assert.equal(engine.getState(), null);
+  engine.dispose();
+});
+
+test('Race mode: Formula clears refused presses and removes refused features from the circuit', () => {
+  const shared = load('packages/shared/src/index.ts');
+  const pressed = { ...PRESS_ALL(0) };
+  const formula = shared.filterInputForMode('formula', pressed, true);
+  for (const key of ['hopJustPressed', 'driftBoostJustPressed', 'nitroHeld', 'nitroJustPressed',
+    'spin360JustPressed', 'itemJustPressed', 'itemBackward']) assert.equal(formula[key], false, key);
+  assert.equal(formula.hopHeld, true, 'hop held on the ground is drift, which Formula keeps');
+  assert.equal(shared.filterInputForMode('formula', pressed, false).hopHeld, false, 'hop held in the air is an air trick, which Formula refuses');
+  assert.equal(formula.throttle, 1, 'throttle and steering are not refused');
+  assert.equal(formula.steer, pressed.steer);
+  assert.deepEqual(shared.filterInputForMode('arcade', pressed, true), pressed, 'Arcade input is unchanged on the ground');
+  assert.deepEqual(shared.filterInputForMode('arcade', pressed, false), pressed, 'Arcade input is unchanged in the air');
+  const base = shared.getCircuit('formula-fiktif');
+  const view = shared.circuitForMode(base, 'formula');
+  assert.deepEqual([view.ramps, view.boostPads, view.itemBoxes, view.hazards], [[], [], [], []]);
+  assert.equal(base.ramps, shared.getCircuit('formula-fiktif').ramps, 'the shared circuit object is not edited');
+  assert.equal(view.id, 'formula-fiktif');
+});
+
+test('Race mode: Formula refuses every feature for direct input except drift, and keeps refused state at zero', async () => {
+  const st = await modeRace({ circuitId: 'formula-fiktif', mode: 'formula', ticks: 600, input: PRESS_ALL,
+    onStart: s => { const p = s.racers[s.playerIndex]; p.nitro = 80; p.heldItem = 'gas-melon'; assert.equal(s.npcTraffic.length, 0, 'no NPC traffic'); assert.equal(s.hazards.length, 0, 'no hazards'); assert.equal(s.itemBoxes.length, 0, 'no item boxes'); },
+    onTick: s => {
+      const p = s.racers[s.playerIndex];
+      assert.equal(p.nitroMode, 'none');
+      assert.equal(p.spin360TimerMs, 0);
+      assert.equal(p.grounded, true, 'no hop');
+      assert.equal(p.heldItem, 'gas-melon', 'item not used');
+      assert.equal(s.projectiles.length, 0);
+      assert.equal(s.traps.length, 0);
+      assert.ok(p.nitro >= 80, `nitro drained to ${p.nitro}`);
+    } });
+  assert.equal(st.mode, 'formula');
+  assert.equal(st.racers[st.playerIndex].heldItem, 'gas-melon');
+});
+
+test('Race mode: Formula drift starts on a corner with hop held, boosts and air tricks stay refused', async () => {
+  // Warm up to speed, then hold hop and steer for 50 ticks. Drift is still active when hop is released.
+  const drive = t => ({ ...NO_INPUT, throttle: 1, steer: t >= 150 && t < 200 ? 0.5 : 0, hopHeld: t >= 150 && t < 200, seq: t });
+  for (const [label, input] of [['hold', drive], ['hold with boost and nitro presses', t => ({ ...drive(t), driftBoostJustPressed: true, nitroJustPressed: true, nitroHeld: true })]]) {
+    let base, driftTicks = 0;
+    await modeRace({ circuitId: 'formula-fiktif', mode: 'formula', ticks: 300, input,
+      onStart: s => { const p = s.racers[s.playerIndex]; base = { nitro: p.nitro, reserve: p.reserveTimerMs }; },
+      onTick: s => {
+        const p = s.racers[s.playerIndex];
+        if (p.drifting) driftTicks += 1;
+        assert.equal(p.nitro, base.nitro, `${label}: no nitro from drift`);
+        assert.equal(p.reserveTimerMs, base.reserve, `${label}: no drift boost or release kick`);
+        assert.equal(p.nitroMode, 'none', `${label}: no nitro mode`);
+        assert.equal(p.spin360TimerMs, 0, `${label}: no spin`);
+        assert.equal(p.grounded, true, `${label}: no hop or air trick`);
+      } });
+    assert.ok(driftTicks >= 20, `${label}: drift ran ${driftTicks} ticks in Formula`);
+  }
+  // Arcade control: the same input still gives the drift release kick, so the Formula gate is what differs.
+  let arcadeBase, arcadeKick = false;
+  await modeRace({ circuitId: 'formula-fiktif', mode: 'arcade', ticks: 300, input: drive,
+    onStart: s => { arcadeBase = s.racers[s.playerIndex].reserveTimerMs; },
+    onTick: s => { if (s.racers[s.playerIndex].reserveTimerMs > arcadeBase) arcadeKick = true; } });
+  assert.ok(arcadeKick, 'Arcade still grants the drift release kick');
+  // AI: no nitro activation, spin or hop in Formula. The AI runs the same filter as direct input.
+  await modeRace({ circuitId: 'formula-fiktif', mode: 'formula', aiCount: 3, ticks: 900,
+    onTick: s => {
+      for (const r of s.racers) {
+        assert.equal(r.nitroMode, 'none', `${r.id} nitro`);
+        assert.equal(r.spin360TimerMs, 0, `${r.id} spin`);
+        if (!r.isPlayer) assert.equal(r.grounded, true, `${r.id} hop`);
+      }
+    } });
+});
+
+test('Race mode: Formula refuses AI nitro, spin, items and hop jumps, and the same AI uses them in Arcade', async () => {
+  const seedAi = s => { for (const r of s.racers) if (!r.isPlayer) { r.heldItem = 'gas-melon'; r.nitro = 80; } };
+  // Formula AI may drift, and a slam takedown can knock one airborne. A launch with no rival within 3 m would be a hop.
+  const counts = () => ({ nitro: 0, spin: 0, launchedWithoutContact: 0, drift: 0, item: 0, projectiles: 0 });
+  const prevGrounded = new Map();
+  const tally = (c, s) => {
+    for (const r of s.racers) {
+      if (r.isPlayer) continue;
+      if (r.nitroMode !== 'none') c.nitro++;
+      if (r.spin360TimerMs > 0) c.spin++;
+      if (prevGrounded.get(r.id) && !r.grounded) {
+        const rivalNear = s.racers.some(o => o.id !== r.id && Math.hypot(o.pos.x - r.pos.x, o.pos.z - r.pos.z) <= 3);
+        if (!rivalNear) c.launchedWithoutContact++;
+      }
+      prevGrounded.set(r.id, r.grounded);
+      if (r.drifting) c.drift++;
+      if (r.heldItem !== 'gas-melon') c.item++;
+    }
+    if (s.projectiles.length > 0) c.projectiles++;
+  };
+  const formula = counts();
+  await modeRace({ circuitId: 'formula-fiktif', mode: 'formula', aiCount: 7, ticks: 9000, onStart: seedAi,
+    onTick: s => tally(formula, s) });
+  assert.ok(formula.drift > 0, `Formula AI drift is allowed: ${JSON.stringify(formula)}`);
+  assert.deepEqual({ ...formula, drift: 0 }, { nitro: 0, spin: 0, launchedWithoutContact: 0, drift: 0, item: 0, projectiles: 0 });
+
+  const arcade = counts();
+  await modeRace({ circuitId: 'jakarta-scbd', mode: 'arcade', aiCount: 7, ticks: 9000, onStart: seedAi,
+    onTick: s => tally(arcade, s) });
+  assert.ok(arcade.nitro + arcade.spin + arcade.item > 0, `Arcade AI used nothing: ${JSON.stringify(arcade)}`);
+});
+
+test('Race mode: Arcade keeps hop, nitro and item working for direct input, and a missing mode starts Arcade', async () => {
+  let hopped = false, nitroed = false, itemUsed = false;
+  const st = await modeRace({ circuitId: 'jakarta-scbd', ticks: 600, input: PRESS_ALL,
+    onStart: s => { const p = s.racers[s.playerIndex]; p.nitro = 80; p.heldItem = 'gas-melon'; assert.ok(s.npcTraffic.length > 0, 'Arcade keeps NPC traffic'); assert.ok(s.itemBoxes.length > 0, 'Arcade keeps item boxes'); },
+    onTick: s => {
+      const p = s.racers[s.playerIndex];
+      if (!p.grounded) hopped = true;
+      if (p.nitroMode !== 'none') nitroed = true;
+      if (p.heldItem !== 'gas-melon') itemUsed = true;
+    } });
+  assert.equal(st.mode, 'arcade', 'missing mode starts Arcade');
+  assert.ok(hopped, 'Arcade hop');
+  assert.ok(nitroed, 'Arcade nitro');
+  assert.ok(itemUsed, 'Arcade item');
+});

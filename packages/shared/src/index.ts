@@ -1,6 +1,7 @@
 // Pure TypeScript shared package for Brum — zero Three.js, DOM, or Rapier imports.
 
 export * from './types.js';
+export * from './raceMode.js';
 export * from './spline.js';
 export * from './tracks/index.js';
 export * from './vehicles.js';

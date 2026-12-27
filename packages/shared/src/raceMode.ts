@@ -1,0 +1,71 @@
+import type { CircuitDef, CircuitId, VehicleInput } from './types.js';
+
+/** Race rules. Kept apart from circuit IDs: any circuit can be raced in either mode where the policy below allows it. */
+export const RACE_MODES = ['arcade', 'formula'] as const;
+export type RaceMode = (typeof RACE_MODES)[number];
+
+export type RaceModeAction =
+  | 'hop'
+  | 'drift'
+  | 'spin360'
+  | 'driftBoost'
+  | 'nitro'
+  | 'item'
+  | 'ramp'
+  | 'boostPad'
+  | 'traffic';
+
+const MODE_RULES: Record<RaceMode, Record<RaceModeAction, boolean>> = {
+  arcade: { hop: true, drift: true, spin360: true, driftBoost: true, nitro: true, item: true, ramp: true, boostPad: true, traffic: true },
+  formula: { hop: false, drift: true, spin360: false, driftBoost: false, nitro: false, item: false, ramp: false, boostPad: false, traffic: false },
+};
+
+/** Formula is enabled on these circuits only. Add an ID here to open another circuit to Formula. */
+const FORMULA_CIRCUIT_IDS: readonly CircuitId[] = ['formula-fiktif'];
+
+export function isActionAllowed(mode: RaceMode, action: RaceModeAction): boolean {
+  return MODE_RULES[mode][action];
+}
+
+/** Missing mode is Arcade, so old sessions and callers keep working. Unknown modes and Formula on other circuits throw. */
+export function resolveRaceMode(value: unknown, circuitId: CircuitId): RaceMode {
+  const mode = value ?? 'arcade';
+  if (mode !== 'arcade' && mode !== 'formula') {
+    throw new Error(`Unknown race mode: ${String(value)}`);
+  }
+  if (mode === 'formula' && !FORMULA_CIRCUIT_IDS.includes(circuitId)) {
+    throw new Error(`Formula mode is not enabled on circuit ${circuitId}`);
+  }
+  return mode;
+}
+
+/** Circuit as the race plays it: features the mode refuses are removed, so physics, AI and HUD never see them. */
+export function circuitForMode(circuit: CircuitDef, mode: RaceMode): CircuitDef {
+  if (mode === 'arcade') return circuit;
+  return {
+    ...circuit,
+    ramps: isActionAllowed(mode, 'ramp') ? circuit.ramps : [],
+    boostPads: isActionAllowed(mode, 'boostPad') ? circuit.boostPads : [],
+    itemBoxes: isActionAllowed(mode, 'item') ? circuit.itemBoxes : [],
+    hazards: isActionAllowed(mode, 'traffic') ? circuit.hazards : [],
+  };
+}
+
+/**
+ * Clears refused button presses. Applies to direct input and AI alike, whether or not a button is shown.
+ * `hopHeld` is drift while grounded and the air-trick hold while airborne, so it is gated by the matching action.
+ */
+export function filterInputForMode(mode: RaceMode, input: VehicleInput, grounded: boolean): VehicleInput {
+  const may = (action: RaceModeAction) => isActionAllowed(mode, action);
+  return {
+    ...input,
+    hopHeld: input.hopHeld && may(grounded ? 'drift' : 'hop'),
+    hopJustPressed: input.hopJustPressed && may('hop'),
+    driftBoostJustPressed: input.driftBoostJustPressed && may('driftBoost'),
+    nitroHeld: input.nitroHeld && may('nitro'),
+    nitroJustPressed: input.nitroJustPressed && may('nitro'),
+    spin360JustPressed: input.spin360JustPressed && may('spin360'),
+    itemJustPressed: input.itemJustPressed && may('item'),
+    itemBackward: input.itemBackward && may('item'),
+  };
+}

@@ -7,6 +7,7 @@ import type {
   GhostFrame,
   HazardKind,
   ItemId,
+  RaceMode,
   RacePhase,
   TrackSpline,
   Vec3,
@@ -169,6 +170,7 @@ export interface RaceRuntimeState {
   circuit: CircuitDef;
   spline: TrackSpline;
   weatherId: WeatherId;
+  mode: RaceMode;
   phase: RacePhase;
   raceTimeMs: number;
   countdownMs: number;
@@ -202,6 +204,8 @@ export interface RaceRuntimeState {
 
 export interface RaceStartOptions {
   circuitId: CircuitId;
+  /** Missing means Arcade. */
+  mode?: RaceMode;
   vehicleId: VehicleId;
   weatherId: WeatherId;
   laps?: number;

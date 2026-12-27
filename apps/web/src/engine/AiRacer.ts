@@ -1,6 +1,8 @@
 import {
   getVehicle,
+  isActionAllowed,
   type CircuitDef,
+  type RaceMode,
   type TrackSpline,
   type VehicleId,
   type VehicleInput,
@@ -149,6 +151,7 @@ interface AiSlotRuntime {
 
 export interface AiStepContext {
   circuit: CircuitDef;
+  mode: RaceMode;
   spline: TrackSpline;
   raceTimeMs: number;
   racers: VehicleSimState[];
@@ -408,8 +411,10 @@ export class AiRacerManager {
     let nitroJustPressed = false;
     let nitroHeld = racer.nitroMode !== 'none';
     const onStraight = Math.abs(cornerTurn) < 0.16 && racer.grounded && !racer.drifting;
+    const nitroAllowed = isActionAllowed(ctx.mode, 'nitro');
 
     if (
+      nitroAllowed &&
       !racer.finished &&
       onStraight &&
       rt.nitroCooldownMs <= 0 &&
@@ -420,7 +425,7 @@ export class AiRacerManager {
       nitroJustPressed = true;
       nitroHeld = true;
       rt.nitroCooldownMs = 3400;
-    } else if (racer.perfectWindowActive && rt.personality.skillPace >= 0.98) {
+    } else if (nitroAllowed && racer.perfectWindowActive && rt.personality.skillPace >= 0.98) {
       nitroJustPressed = true;
       nitroHeld = true;
     }
@@ -428,6 +433,7 @@ export class AiRacerManager {
     // Tactical 360 Spin if an aggressive rival is right beside another car (never during first 5s!)
     let spin360JustPressed = false;
     if (
+      isActionAllowed(ctx.mode, 'spin360') &&
       !racer.finished &&
       ctx.raceTimeMs >= 5000 &&
       rt.spinCooldownMs <= 0 &&
@@ -453,7 +459,13 @@ export class AiRacerManager {
     let itemJustPressed = false;
     let itemBackward = false;
 
-    if (!racer.finished && ctx.raceTimeMs >= 5000 && racer.heldItem && rt.itemDecisionCooldownMs <= 0) {
+    if (
+      isActionAllowed(ctx.mode, 'item') &&
+      !racer.finished &&
+      ctx.raceTimeMs >= 5000 &&
+      racer.heldItem &&
+      rt.itemDecisionCooldownMs <= 0
+    ) {
       const item = racer.heldItem;
       if (item === 'kopi-nitro') {
         if (onStraight) {
