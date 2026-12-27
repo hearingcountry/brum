@@ -17,6 +17,7 @@ import {
   type RecordedRaceOutcome,
   type UserSettings,
 } from '../storage/ProgressionStore';
+import { relativeSteer } from './relativeSteer';
 
 export interface TouchInputState {
   steerLeft: boolean;
@@ -25,6 +26,8 @@ export interface TouchInputState {
   gas: boolean;
   brake: boolean;
   nitroHeld: boolean;
+  /** Relative analog steer from the steer zone, -1..1 (positive is right). */
+  steerAnalog: number;
 }
 
 export interface MenuCallbacks {
@@ -128,6 +131,7 @@ export class MenuUI {
   private forceTouchOverlay = false;
 
   private touchState: TouchInputState = {
+    steerAnalog: 0,
     steerLeft: false,
     steerRight: false,
     hopHeld: false,
@@ -192,12 +196,28 @@ export class MenuUI {
     }, 240);
   }
 
+  private readonly coarsePointer = window.matchMedia('(pointer: coarse)');
+
+  public get touchEnabled(): boolean {
+    return this.forceTouchOverlay || this.coarsePointer.matches;
+  }
+
+  public get compactDriving(): boolean {
+    return this.store.getProfile().settings.compactTouch && this.touchEnabled;
+  }
+
+  public setItemAvailable(available: boolean): void {
+    this.touchEl.classList.toggle('has-item', available);
+  }
+
   public setRacingTouchActive(active: boolean): void {
     this.touchEl.querySelectorAll('.touch-btn--active').forEach(btn => btn.classList.remove('touch-btn--active'));
-    this.touchState = { gas: false, brake: false, steerLeft: false, steerRight: false, hopHeld: false, nitroHeld: false };
+    this.touchState = { gas: false, brake: false, steerLeft: false, steerRight: false, hopHeld: false, nitroHeld: false, steerAnalog: 0 };
     this.cb.onTouchStateChange({ ...this.touchState });
 
     this.touchEl.classList.remove('touch-controls--visible', 'touch-controls--auto');
+    this.touchEl.classList.toggle('compact', this.store.getProfile().settings.compactTouch);
+    this.touchEl.classList.toggle('analog', this.store.getProfile().settings.analogSteer);
     if (active) {
       this.touchEl.classList.add(
         this.forceTouchOverlay ? 'touch-controls--visible' : 'touch-controls--auto',
@@ -956,7 +976,15 @@ export class MenuUI {
                 </div>
 
                 <div class="toggle-row">
-                  <span>Auto-Gas (Santai / Mobile)</span>
+                  <span>Kontrol HP · Ringkas pakai gas otomatis</span>
+                  <button class="choice-pill" data-toggle-setting="compactTouch">${settings.compactTouch ? 'RINGKAS' : 'LENGKAP'}</button>
+                </div>
+                <div class="toggle-row">
+                  <span>Setir analog · geser jempol kiri ke kiri atau kanan</span>
+                  <button class="choice-pill ${settings.analogSteer ? 'choice-pill--active' : ''}" data-toggle-setting="analogSteer">${settings.analogSteer ? 'ON' : 'OFF'}</button>
+                </div>
+                <div class="toggle-row">
+                  <span>Auto-Gas (manual / keyboard)</span>
                   <button class="choice-pill ${settings.autoAccel ? 'choice-pill--active' : ''}" data-toggle-setting="autoAccel">${settings.autoAccel ? 'ON' : 'OFF'}</button>
                 </div>
                 <div class="toggle-row">
@@ -970,6 +998,10 @@ export class MenuUI {
                 <div class="toggle-row">
                   <span>Bayangan PB Ghost</span>
                   <button class="choice-pill ${settings.ghostOn ? 'choice-pill--active' : ''}" data-toggle-setting="ghostOn">${settings.ghostOn ? 'ON' : 'OFF'}</button>
+                </div>
+                <div class="toggle-row">
+                  <span>Kembali ke lintasan</span>
+                  <button class="choice-pill" data-action="recover">RESET</button>
                 </div>
                 <div class="toggle-row">
                   <span>Tombol Layar Sentuh</span>
@@ -1002,7 +1034,7 @@ export class MenuUI {
 
     this.modalContainer.querySelectorAll<HTMLElement>('[data-toggle-setting]').forEach((el) => {
       el.addEventListener('click', () => {
-        const key = el.dataset.toggleSetting as 'autoAccel' | 'musicOn' | 'sfxOn' | 'ghostOn';
+        const key = el.dataset.toggleSetting as 'compactTouch' | 'analogSteer' | 'musicOn' | 'sfxOn' | 'ghostOn';
         const cur = this.store.getProfile().settings[key];
         const updated = this.store.updateSettings({ [key]: !cur });
         this.cb.onSettingsChanged(updated);
@@ -1011,6 +1043,10 @@ export class MenuUI {
       });
     });
 
+    this.bindAction('recover', () => {
+      this.cb.onResumeRace();
+      this.cb.onTouchAction('reset');
+    });
     this.bindAction('toggle-touch', () => {
       this.forceTouchOverlay = !this.forceTouchOverlay;
       this.cb.onPlayUiSfx('paper-popup');
@@ -1270,13 +1306,14 @@ export class MenuUI {
         <button class="touch-btn touch-btn--steer" data-touch="left" aria-label="Belok Kiri">◀</button>
         <button class="touch-btn touch-btn--steer" data-touch="right" aria-label="Belok Kanan">▶</button>
       </div>
+      <div class="touch-steer-zone" aria-label="Setir analog: geser kiri atau kanan"></div>
       <div class="touch-right-pad">
         <button class="touch-btn" data-touch="brake">REM</button>
         <button class="touch-btn" data-touch="gas">GAS</button>
-        <button class="touch-btn touch-btn--item" data-touch="item" aria-label="Item">🎁<small style="font-size:0.6rem;opacity:0.85;">ITEM</small></button>
+        <button class="touch-btn touch-btn--item" data-touch="item" aria-label="Item"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 8h18v12H3z M12 8v12 M2 12h20 M12 8Q2 7 6 3Q10 1 12 8Q14 1 18 3Q22 7 12 8"/></svg><small style="font-size:0.6rem;opacity:0.85;">ITEM</small></button>
         <button class="touch-btn" data-touch="horn" aria-label="Klakson Basuri">📯<small style="font-size:0.6rem;opacity:0.85;">HORN</small></button>
-        <button class="touch-btn touch-btn--drift" data-touch="drift" aria-label="Hop / Drift">🔥<small style="font-size:0.6rem;opacity:0.85;">DRIFT</small></button>
-        <button class="touch-btn touch-btn--nitro" data-touch="nitro" aria-label="Nitro / Boost">⚡<small style="font-size:0.6rem;opacity:0.85;">NITRO</small></button>
+        <button class="touch-btn touch-btn--drift" data-touch="drift" aria-label="Hop / Drift"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 18Q16 17 11 12T17 4 M10 21Q22 18 17 12T22 6"/></svg><small style="font-size:0.6rem;opacity:0.85;">DRIFT</small></button>
+        <button class="touch-btn touch-btn--nitro" data-touch="nitro" aria-label="Nitro / Boost"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-13h-7z"/></svg><small style="font-size:0.6rem;opacity:0.85;">NITRO</small></button>
       </div>
     `;
 
@@ -1335,6 +1372,29 @@ export class MenuUI {
         this.cb.onTouchStateChange({ ...this.touchState });
       },
     );
+
+    // Relative analog steer: the landing point is neutral, the drag from it sets the steer.
+    const zone = this.touchEl.querySelector<HTMLElement>('.touch-steer-zone');
+    let anchor: number | null = null;
+    const steerTo = (value: number) => {
+      this.touchState.steerAnalog = value;
+      this.cb.onTouchStateChange({ ...this.touchState });
+    };
+    const releaseSteer = () => {
+      anchor = null;
+      steerTo(0);
+    };
+    zone?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      anchor = e.clientX;
+      zone.setPointerCapture?.(e.pointerId);
+    });
+    zone?.addEventListener('pointermove', (e) => {
+      if (anchor !== null) steerTo(relativeSteer(e.clientX - anchor, window.innerWidth));
+    });
+    zone?.addEventListener('pointerup', releaseSteer);
+    zone?.addEventListener('pointercancel', releaseSteer);
+    zone?.addEventListener('lostpointercapture', releaseSteer);
 
     bindHold(
       '[data-touch="drift"]',

@@ -11,6 +11,8 @@ import type { CameraMode, QualityPreset, RaceRuntimeState } from '../contracts';
 import { formatRaceTime } from '../storage/ProgressionStore';
 
 export interface HudRenderContext {
+  touch: boolean;
+  compactTouch: boolean;
   fps: number;
   quality: QualityPreset;
   cameraMode: CameraMode;
@@ -136,6 +138,8 @@ export class HudCanvas {
     return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
   }
 
+  private touch = false;
+
   public render(state: RaceRuntimeState, dt: number, meta: HudRenderContext): void {
     this.elapsedSec += dt;
 
@@ -174,7 +178,12 @@ export class HudCanvas {
 
     const w = this.width;
     const h = this.height;
-    const compact = w < 760;
+    this.touch = meta.touch;
+    const compact = w < 760 || meta.touch;
+    // Match the two pad sizes in brum.css. Keep the dial clear of Nitro in landscape.
+    const smallPad = w <= 420 || h <= 440;
+    const rows = meta.compactTouch ? 2 : 3;
+    const padHeight = meta.touch ? rows * (smallPad ? 56 : 74) + 18 : 0;
 
     // 1. 3D-Projected Homing Lock-On Reticle
     if (state.homingTargetId && state.phase === 'racing') {
@@ -209,13 +218,13 @@ export class HudCanvas {
     this.drawTopRight(ctx, state, player, meta, w, compact);
 
     // 6. Bottom-Left: Clean Transparent Minimap
-    this.drawMinimap(ctx, state, player, h, compact);
+    this.drawMinimap(ctx, state, player, h - (meta.touch && !meta.compactTouch ? 72 : 0), compact);
 
     // 7. Bottom-Center: Sleek Nitro Bar, Drift Charge, Fire Tier & Heat
-    this.drawBottomCenter(ctx, state, player, w, h, compact);
+    this.drawBottomCenter(ctx, state, player, w, meta.touch && w < 540 ? h - padHeight : h, compact);
 
     // 8. Bottom-Right: Realistic Circular Tachometer + Gear + Speedometer
-    this.drawTachometer(ctx, player, meta.cameraMode, w, h, compact);
+    this.drawTachometer(ctx, player, meta.cameraMode, w, h - Math.max(0, padHeight - 104), compact);
 
     // 9. First-Time Control Hint Strip (countdown + first 6s of race, fades 4.5s..6.0s)
     if (!compact && (state.phase === 'countdown' || (state.phase === 'racing' && state.raceTimeMs < 6000))) {
@@ -464,6 +473,7 @@ export class HudCanvas {
     const itemDef = player.heldItem ? ITEMS_BY_ID[player.heldItem] : null;
     const isGacor = player.tokens >= 10;
 
+    if (!itemDef && this.touch) return;
     if (!itemDef) {
       // Quiet minimal slot outline when empty
       ctx.save();
@@ -520,6 +530,7 @@ export class HudCanvas {
     ctx.fillStyle = TEXT_WHITE;
     ctx.fillText(itemDef.shortLabel.toUpperCase(), cx, topY + boxSize - 9);
 
+    if (this.touch) return;
     // Compact [E] Keycap badge
     const badgeW = 19;
     const badgeH = 17;
@@ -770,7 +781,7 @@ export class HudCanvas {
     compact: boolean,
   ): void {
     const cx = w * 0.5;
-    const barW = compact ? Math.min(210, w - 180) : 284;
+    const barW = compact ? Math.min(210, w - (this.touch ? 232 : 180)) : 284;
     const barH = compact ? 10 : 12;
     const barX = cx - barW * 0.5;
     // Leave clean room underneath for the slim First-Time Control Hint Strip
@@ -795,7 +806,7 @@ export class HudCanvas {
     ctx.textAlign = 'left';
     this.drawShadowText(
       ctx,
-      leftLabel,
+      this.touch ? leftLabel.replace('SHIFT', 'NITRO') : leftLabel,
       barX + 1,
       barY - 5,
       shockReady ? MAGENTA : perfectActive ? CYAN : TEXT_MUTED,
@@ -975,7 +986,7 @@ export class HudCanvas {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.font = `800 10.5px ${FONT_SANS}`;
-      this.drawShadowText(ctx, driftPrompt, cx, driftY - 4, stageCol, 6);
+      this.drawShadowText(ctx, this.touch ? driftPrompt.replace('[SHIFT]', 'NITRO') : driftPrompt, cx, driftY - 4, stageCol, 6);
       stackY = driftY - 22;
     }
 
@@ -984,7 +995,7 @@ export class HudCanvas {
       const stuntText =
         player.stuntCombo > 0
           ? `STUNT COMBO ×${player.stuntCombo}`
-          : 'AIRTIME · [SPACE + WASD]';
+          : this.touch ? 'AIRTIME · DRIFT' : 'AIRTIME · [SPACE + WASD]';
       const stW = compact ? 156 : 186;
       const stH = 22;
       const stX = cx - stW * 0.5;

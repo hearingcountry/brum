@@ -1,5 +1,21 @@
 # Progres Brum
 
+## 27 Desember 2026 · implementasi riset Opus
+
+Kualitas otomatis kini memeriksa hasilnya: penurunan dibatalkan bila FPS naik kurang dari 6%, lalu tier ditahan 120 detik. Jeda, tab tersembunyi dan pemanasan shader tiga detik tidak lagi menurunkan resolusi. Logika ini ada di `TierGovernor` (resolution.ts) dan diuji. Kontrol HP punya opsi **setir analog**: jari yang mendarat di zona kiri menjadi titik netral, dan geseran dari sana mengatur belokan (kurva di `relativeSteer`, diuji). Setting ini mati secara default. Jejak dan asap ban tidak dibuat saat roda belakang terangkat oleh pengereman motor. Tes, typecheck dan enam lap AI lulus. Pengukuran FPS di HP fisik, perbandingan setir analog dengan tombol, serta arah kamera saat drift belum diuji.
+
+## 27 Desember 2026 · riset Monaco Opus
+
+[Catatan demo, pengukuran simulasi dan sumber Opus](docs/RISET-MONACO-OPUS.md) mencakup kontrol sentuh, kamera, kualitas adaptif, kontak roda dan dua zona pengereman. Simulasi halaman menyelesaikan satu lap dengan bantuan penuh dalam 79,40 detik di P4. Hasil ini berasal dari input terkontrol tanpa render, sehingga perbandingan visual tiga kamera tetap terbuka. Usulan uji berikutnya ada di [P1](docs/roadmap/P1.md) dan [P3](docs/roadmap/P3.md). Tidak ada perubahan gameplay dalam tahap riset.
+
+## 27 Desember 2026 · audit HP dan fisika
+
+Pratinjau menu yang dibatasi 30 FPS ikut memicu penurunan resolusi otomatis sampai 360p. Adaptasi kini hanya berjalan saat balapan. Batas piksel memperhitungkan sisi pendek dan luas layar. Mode ringkas menampilkan lima tombol tetap dan ITEM saat tersedia. Pengaturan lengkap dan reset ada di jeda.
+
+Octree menyaring kotak item, token dan rintangan berdasarkan frustum serta jarak 180 m sebelum animasi. Grid 16 m menyaring tabrakan dengan rintangan statis sambil mempertahankan urutan pemeriksaan. Jejak ban mengikuti posisi roda belakang pemain. Asap memakai integrasi kerapatan bola pada billboard, kertas memakai gravitasi dan hambatan udara. Ada batas 192 segmen jejak, 48 kepulan dan 12 kertas. Blur radial diperingan. Motor menukik saat direm dan boks ojol memakai pegas teredam secara visual. Model kontak ban dan rekor tetap sama.
+
+Typecheck, build dan 15 tes lulus, termasuk dua lap AI di enam sirkuit. Lihat [P1](docs/roadmap/P1.md) untuk uji browser dan [P3](docs/roadmap/P3.md) untuk audit enam lintasan dan studi Formula 5,31 km.
+
 ## 27 Desember 2026 · tiga lintasan baru
 
 Malang Kayutangan (2,39 km), Jalan Veteran–kampus UB (3,30 km) dan Jogja Malioboro (3,22 km) ditambahkan dari data OSM, masing-masing dengan landmark, palet, kartu dan papan peringkat lokal. Kota Malang dan Yogyakarta tidak masuk tim City Wars; kendaraan dan item mengikuti set Surabaya.

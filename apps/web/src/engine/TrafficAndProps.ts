@@ -1,3 +1,4 @@
+import { PropGrid, PROP_RADIUS } from './PropGrid';
 import type {
   CircuitDef,
   CombatEvent,
@@ -79,6 +80,7 @@ export class TrafficAndPropsManager {
   public hazards: ActiveHazard[] = [];
   public npcTraffic: ActiveNpcVehicle[] = [];
 
+  private propGrid = new PropGrid([]);
   private debrisCounter = 0;
   private nearMissCooldowns = new Map<string, number>(); // key: `${racerId}:${npcId}` -> readyAtMs
   private npcBumpCooldowns = new Map<string, number>();
@@ -122,6 +124,8 @@ export class TrafficAndPropsManager {
         });
       }
     }
+
+    this.propGrid = new PropGrid(this.destructibles);
 
     // 2. Populate road hazards
     for (const h of circuit.hazards) {
@@ -370,6 +374,7 @@ export class TrafficAndPropsManager {
     // ------------------------------------------------------------------
     // 1. DESTRUCTIBLES (respawn + collision smash with ZERO slowdown)
     // ------------------------------------------------------------------
+    const nearby = this.propGrid.near(racers);
     for (let i = 0; i < this.destructibles.length; i++) {
       const prop = this.destructibles[i]!;
       if (!prop.intact) {
@@ -381,12 +386,13 @@ export class TrafficAndPropsManager {
         continue;
       }
 
+      if (!nearby[i]) continue;
       for (let r = 0; r < racers.length; r++) {
         const racer = racers[r]!;
         if (Math.abs(racer.pos.y - prop.pos.y) > 2.4) continue;
         const dx = racer.pos.x - prop.pos.x;
         const dz = racer.pos.z - prop.pos.z;
-        if (dx * dx + dz * dz <= 2.35 * 2.35) {
+        if (dx * dx + dz * dz <= PROP_RADIUS * PROP_RADIUS) {
           this.smashProp(prop, racer, ctx, 1.0);
           break;
         }

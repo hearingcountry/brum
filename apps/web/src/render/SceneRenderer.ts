@@ -1,3 +1,6 @@
+import { RoadEffects } from './RoadEffects';
+import { PropTree } from './PropTree';
+import { renderRatio, TIER_WINDOW_SEC, TierGovernor } from './resolution';
 import * as THREE from 'three';
 import type {
   CircuitDef,
@@ -194,6 +197,7 @@ export class SceneRenderer {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly cameraRig: CameraRig;
   private readonly postShader: BrumPostShader;
+  private readonly roadEffects = new RoadEffects();
   private readonly particles: ParticleSystem;
   private readonly textureLoader = new THREE.TextureLoader();
 
@@ -237,7 +241,8 @@ export class SceneRenderer {
   private cssHeight = 720;
   private effectiveFps = 60;
   private adaptiveTimerSec = 0;
-  private highFpsStreak = 0;
+  private adaptiveWarmupSec = 0;
+  private readonly governor = new TierGovernor();
   private elapsedSec = 0;
 
   // Reusable scratch vectors (zero per-frame allocations)
@@ -344,7 +349,7 @@ export class SceneRenderer {
     this.scene.add(this.dynamicRoot);
 
     this.particles = new ParticleSystem();
-    this.scene.add(this.particles.root);
+    this.scene.add(this.particles.root, this.roadEffects.root);
 
     this.postShader = new BrumPostShader(this.renderer, this.cssWidth, this.cssHeight);
 
@@ -433,8 +438,10 @@ export class SceneRenderer {
     }
 
     this.currentCircuit = circuit;
+    this.adaptiveWarmupSec = 3;
     this.cameraRig.reset();
     this.particles.reset();
+    this.roadEffects.reset();
 
     const builtTrack = buildGeographicCity(circuit, spline);
     this.worldTrack = builtTrack;
@@ -639,7 +646,7 @@ export class SceneRenderer {
       this.activeTier = preset;
     } else {
       this.adaptiveTimerSec = 0;
-      this.highFpsStreak = 0;
+      this.governor.reset();
     }
     this.applyResolution();
   }
@@ -654,9 +661,7 @@ export class SceneRenderer {
 
   private applyResolution(): void {
     const targetH = TIER_MAX_HEIGHT[this.activeTier];
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const scaleFromHeight = targetH / Math.max(1, this.cssHeight);
-    const effectiveRatio = clamp(Math.min(dpr, scaleFromHeight), 0.45, 2.0);
+    const effectiveRatio = renderRatio(this.cssWidth, this.cssHeight, window.devicePixelRatio, targetH);
 
     this.renderer.setPixelRatio(effectiveRatio);
     this.renderer.setSize(this.cssWidth, this.cssHeight, false);
@@ -681,29 +686,30 @@ export class SceneRenderer {
   }
 
   private updateAdaptiveResolution(dt: number): void {
+    // Pauses, hidden tabs and stalls are not GPU cost, so they must not drop the tier.
+    if (dt > 0.25) {
+      this.adaptiveTimerSec = 0;
+      return;
+    }
     const instantFps = clamp(1 / Math.max(0.004, dt), 10, 144);
     this.effectiveFps = this.effectiveFps * 0.92 + instantFps * 0.08;
 
     if (this.qualityPreset !== 'auto') return;
+    // Shader compiles on the first frames of a circuit would read as a slow GPU.
+    if (this.adaptiveWarmupSec > 0) {
+      this.adaptiveWarmupSec -= dt;
+      return;
+    }
 
     this.adaptiveTimerSec += dt;
-    if (this.adaptiveTimerSec < 1.4) return;
+    if (this.adaptiveTimerSec < TIER_WINDOW_SEC) return;
     this.adaptiveTimerSec = 0;
 
-    const currentIdx = TIER_ORDER.indexOf(this.activeTier);
-    if (this.effectiveFps < 47 && currentIdx < TIER_ORDER.length - 1) {
-      this.activeTier = TIER_ORDER[currentIdx + 1]!;
-      this.highFpsStreak = 0;
+    const current = TIER_ORDER.indexOf(this.activeTier);
+    const next = this.governor.window(current, this.effectiveFps, TIER_ORDER.length - 1);
+    if (next !== current) {
+      this.activeTier = TIER_ORDER[next]!;
       this.applyResolution();
-    } else if (this.effectiveFps > 58.2 && currentIdx > 0) {
-      this.highFpsStreak += 1;
-      if (this.highFpsStreak >= 3) {
-        this.activeTier = TIER_ORDER[currentIdx - 1]!;
-        this.highFpsStreak = 0;
-        this.applyResolution();
-      }
-    } else {
-      this.highFpsStreak = 0;
     }
   }
 
@@ -836,63 +842,6 @@ export class SceneRenderer {
       this.ghostRig.updateRig(this.ghostSimState, dt, t);
     } else if (this.ghostRig) {
       this.ghostRig.root.visible = false;
-    }
-
-    // 3. Sync Floating Paket COD Item Boxes
-    for (let i = 0; i < state.itemBoxes.length; i++) {
-      const box = state.itemBoxes[i]!;
-      let mesh = this.itemBoxMeshes.get(box.id);
-      if (!mesh) {
-        mesh = createItemBoxMesh();
-        this.dynamicRoot.add(mesh);
-        this.itemBoxMeshes.set(box.id, mesh);
-      }
-      mesh.visible = box.active;
-      if (box.active) {
-        mesh.position.set(
-          box.pos.x,
-          box.pos.y + 1.1 + Math.sin(t * 3.1 + i * 0.7) * 0.24,
-          box.pos.z,
-        );
-        const cube = mesh.getObjectByName('spinCube');
-        if (cube) {
-          cube.rotation.y = t * 1.9 + i * 0.6;
-        }
-      }
-    }
-
-    // 4. Sync Floating ⭐ Tokens
-    for (let i = 0; i < state.tokens.length; i++) {
-      const tok = state.tokens[i]!;
-      let mesh = this.tokenMeshes.get(tok.id);
-      if (!mesh) {
-        mesh = createTokenMesh();
-        this.dynamicRoot.add(mesh);
-        this.tokenMeshes.set(tok.id, mesh);
-      }
-      mesh.visible = tok.active && this.isNear(tok.pos);
-      if (tok.active) {
-        mesh.position.set(
-          tok.pos.x,
-          tok.pos.y + 0.95 + Math.sin(t * 4.0 + i * 0.55) * 0.18,
-          tok.pos.z,
-        );
-        mesh.rotation.y = t * 3.2 + i * 0.5;
-      }
-    }
-
-    // 5. Sync Street Destructibles
-    for (let i = 0; i < state.destructibles.length; i++) {
-      const d = state.destructibles[i]!;
-      let mesh = this.destructibleMeshes.get(d.id);
-      if (!mesh) {
-        mesh = createDestructibleMesh(d.kind);
-        mesh.position.set(d.pos.x, d.pos.y, d.pos.z);
-        mesh.rotation.y = d.yaw;
-        this.dynamicRoot.add(mesh);
-        this.destructibleMeshes.set(d.id, mesh);
-      }
-      mesh.visible = d.intact && this.isNear(d.pos);
     }
 
     // 6. Sync Flying Active Debris
@@ -1071,9 +1020,51 @@ export class SceneRenderer {
     this.cockpit = null;
   }
 
-  /** Small street props are a few pixels beyond this, but each still costs several draw calls. */
-  private isNear(p: { x: number; z: number }): boolean {
-    return (p.x - this.camera.position.x) ** 2 + (p.z - this.camera.position.z) ** 2 < 180 * 180;
+  private propTree?: PropTree;
+  private propSource?: RaceRuntimeState['itemBoxes'];
+
+  private syncRoadside(state: RaceRuntimeState): void {
+    // Restart can replace the simulation objects without reloading the city.
+    if (!this.propTree || this.propSource !== state.itemBoxes) {
+      this.propSource = state.itemBoxes;
+      const entries: ConstructorParameters<typeof PropTree>[0] = [];
+      const register = (map: Map<string, THREE.Group>, id: string, make: () => THREE.Group, pos: Vec3) => {
+        let mesh = map.get(id);
+        if (!mesh) {
+          mesh = make();
+          this.dynamicRoot.add(mesh);
+          map.set(id, mesh);
+        }
+        mesh.position.copy(pos);
+        return mesh;
+      };
+      state.itemBoxes.forEach((box, i) => {
+        const mesh = register(this.itemBoxMeshes, box.id, createItemBoxMesh, box.pos);
+        const cube = mesh.getObjectByName('spinCube');
+        entries.push({ mesh, pos: mesh.position.clone(), animate(t) {
+          if (!box.active) return false;
+          mesh.position.y = box.pos.y + 1.1 + Math.sin(t * 3.1 + i * 0.7) * 0.24;
+          if (cube) cube.rotation.y = t * 1.9 + i * 0.6;
+          return true;
+        } });
+      });
+      state.tokens.forEach((tok, i) => {
+        const mesh = register(this.tokenMeshes, tok.id, createTokenMesh, tok.pos);
+        entries.push({ mesh, pos: mesh.position.clone(), animate(t) {
+          if (!tok.active) return false;
+          mesh.position.y = tok.pos.y + 0.95 + Math.sin(t * 4 + i * 0.55) * 0.18;
+          mesh.rotation.y = t * 3.2 + i * 0.5;
+          return true;
+        } });
+      });
+      for (const d of state.destructibles) {
+        const mesh = register(this.destructibleMeshes, d.id, () => createDestructibleMesh(d.kind), d.pos);
+        mesh.rotation.y = d.yaw;
+        entries.push({ mesh, pos: mesh.position.clone(), animate: () => d.intact });
+      }
+      this.propTree = new PropTree(entries);
+    }
+    this.propTree.update(this.camera, this.elapsedSec);
   }
 
   /** Also frees GPU buffers; a geometry still shared with a live mesh is simply uploaded again. */
@@ -1101,6 +1092,8 @@ export class SceneRenderer {
       for (const obj of map.values()) this.drop(obj);
       map.clear();
     };
+    this.propTree = undefined;
+    this.propSource = undefined;
     clearMap(this.itemBoxMeshes);
     clearMap(this.tokenMeshes);
     clearMap(this.destructibleMeshes);
@@ -1120,7 +1113,8 @@ export class SceneRenderer {
     const isRunning = !state.paused && dt > 0;
     if (isRunning) {
       this.elapsedSec += safeDt;
-      this.updateAdaptiveResolution(safeDt);
+      // Menu preview is deliberately capped at 30 FPS by main.ts.
+      if (state.phase === 'racing') this.updateAdaptiveResolution(dt);
     }
 
     // Keep weather in sync if changed mid-race
@@ -1136,6 +1130,7 @@ export class SceneRenderer {
     // 2. Update Dynamic Camera Rig
     const camFx = this.cameraRig.update(state, animDt, this.elapsedSec);
     this.syncCockpit(state);
+    this.syncRoadside(state);
 
     // 3. Center sky dome & tight shadow frustum 14m ahead of player (snapped to 1m grid!)
     const player = state.racers[state.playerIndex] ?? state.racers[0];
@@ -1164,6 +1159,7 @@ export class SceneRenderer {
     this.skyMesh.position.set(this.camera.position.x, -40, this.camera.position.z);
 
     // 4. Update Particle System (drift sparks, nitro trails, BHOOM!, rain, Tabebuya petals)
+    this.roadEffects.update(state, player && this.racerRigs.get(player.id), animDt, this.activeTier === "360p" || this.activeTier === "540p");
     this.particles.update(
       state,
       this.camera.position,
@@ -1231,6 +1227,7 @@ export class SceneRenderer {
     this.skyMesh.geometry.dispose();
     this.skyMat.dispose();
     this.particles.dispose();
+    this.roadEffects.dispose();
     this.postShader.dispose();
     this.renderer.dispose();
   }

@@ -1827,6 +1827,24 @@ body,
   pointer-events: auto;
 }
 
+/* Relative analog steer replaces the left and right buttons when enabled. */
+.touch-steer-zone {
+  display: none;
+  position: absolute;
+  left: 14px;
+  bottom: 18px;
+  width: 46vw;
+  height: 96px;
+  border-radius: 48px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px dashed rgba(255, 255, 255, 0.28);
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.touch-controls.analog .touch-steer-zone { display: block; }
+.touch-controls.analog .touch-left-pad { display: none; }
+
 .touch-btn {
   width: 64px;
   height: 64px;
@@ -2005,3 +2023,14 @@ body,
   .touch-left-pad { gap: 6px; }
   .touch-reset { bottom: 74px; }
 }
+
+/* Fixed thumb positions, including when a pickup becomes available. */
+.touch-controls.compact :is(.touch-reset, [data-touch="gas"], [data-touch="horn"]),
+.touch-controls.compact:not(.has-item) [data-touch="item"] { display: none; }
+.compact .touch-right-pad [data-touch="brake"] { grid-area: 2 / 1; }
+.compact .touch-right-pad [data-touch="drift"] { grid-area: 2 / 2; }
+.compact .touch-right-pad [data-touch="nitro"] { grid-area: 1 / 2; }
+.compact .touch-right-pad [data-touch="item"] { grid-area: 1 / 1; }
+.compact .touch-left-pad { left: max(14px, env(safe-area-inset-left)); }
+.compact .touch-right-pad { right: max(14px, env(safe-area-inset-right)); }
+.compact :is(.touch-left-pad, .touch-right-pad) { bottom: max(18px, env(safe-area-inset-bottom)); }

@@ -51,6 +51,7 @@ class BrumApp {
     hopHeld: false,
     gas: false, brake: false,
     nitroHeld: false,
+    steerAnalog: 0,
   };
   private pendingHop = false;
   private pendingDriftBoost = false;
@@ -430,6 +431,8 @@ class BrumApp {
     // Render 60 FPS 2D Canvas HUD when actively racing or in finish celebration
     if (this.mode === 'racing' || this.mode === 'finishing') {
       this.hud.render(state, dt, {
+        touch: this.menu.touchEnabled,
+        compactTouch: this.menu.compactDriving,
         fps: this.renderer.getEffectiveFps(),
         quality: this.renderer.getQuality(),
         cameraMode: this.renderer.getCameraMode(),
@@ -452,7 +455,10 @@ class BrumApp {
   }
 
   private buildVehicleInput(): VehicleInput {
-    const autoAccel = this.store.getProfile().settings.autoAccel;
+    const state = this.engine.getState();
+    const player = state?.racers[state.playerIndex];
+    this.menu.setItemAvailable(!!player?.heldItem);
+    const autoAccel = this.store.getProfile().settings.autoAccel || this.menu.compactDriving;
 
     const up = this.keys.has('KeyW') || this.keys.has('ArrowUp');
     const down = this.keys.has('KeyS') || this.keys.has('ArrowDown');
@@ -467,6 +473,7 @@ class BrumApp {
     let steer = 0;
     if (left) steer -= 1;
     if (right) steer += 1;
+    if (Math.abs(this.touch.steerAnalog) > Math.abs(steer)) steer = this.touch.steerAnalog;
     if (Math.abs(gp.steer) > Math.abs(steer)) steer = gp.steer;
 
     const hopHeld = this.keys.has('Space') || this.touch.hopHeld || gp.hopHeld;
