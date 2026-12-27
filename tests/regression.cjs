@@ -904,3 +904,94 @@ test('P3-05 ghost playback: a ghost is returned only for the same vehicle, weath
     delete global.window;
   }
 });
+
+test('P3-06 menu modes: Formula is offered only where the rule table allows it, and a choice falls back to Arcade elsewhere', () => {
+  const shared = load('packages/shared/src/index.ts');
+  for (const c of shared.CIRCUITS) {
+    const formulaOk = c.id === 'formula-fiktif';
+    assert.deepEqual(shared.modesForCircuit(c.id), formulaOk ? ['arcade', 'formula'] : ['arcade'], c.id);
+    assert.equal(shared.availableMode('formula', c.id), formulaOk ? 'formula' : 'arcade', `${c.id} formula choice`);
+    assert.equal(shared.availableMode('arcade', c.id), 'arcade', `${c.id} arcade choice`);
+    for (const mode of shared.modesForCircuit(c.id)) assert.equal(shared.resolveRaceMode(mode, c.id), mode, `${c.id} ${mode} is accepted by the engine`);
+  }
+});
+
+test('P3-06 controls: each mode shows what its rule table allows, and a hidden control is still refused when pressed', () => {
+  const shared = load('packages/shared/src/index.ts');
+  assert.deepEqual(shared.visibleControls('arcade'), { hop: true, drift: true, spin360: true, driftBoost: true, nitro: true,
+    item: true });
+  const formula = shared.visibleControls('formula');
+  assert.equal(formula.drift, true, 'drift hold stays, Formula allows it');
+  for (const action of ['hop', 'spin360', 'driftBoost', 'nitro', 'item']) assert.equal(formula[action], false, action);
+  for (const mode of ['arcade', 'formula']) {
+    for (const [action, shown] of Object.entries(shared.visibleControls(mode))) {
+      assert.equal(shown, shared.isActionAllowed(mode, action), `${mode} ${action} comes from the rule table`);
+    }
+  }
+  const pressed = shared.filterInputForMode('formula', PRESS_ALL(0), true);
+  for (const key of ['hopJustPressed', 'driftBoostJustPressed', 'nitroHeld', 'nitroJustPressed', 'spin360JustPressed', 'itemJustPressed']) {
+    assert.equal(pressed[key], false, `${key} is refused even when no button is drawn`);
+  }
+});
+
+test('P3-06 input reset: a start after a mode switch begins with no input held, even when the last race ended mid-press', async () => {
+  const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
+  const engine = new RaceEngine();
+  const holding = { ...NO_INPUT, throttle: 1, hopHeld: true, hopJustPressed: true, nitroHeld: true, nitroJustPressed: true,
+    driftBoostJustPressed: true, itemJustPressed: true, spin360JustPressed: true, seq: 1 };
+  // Runs countdown and the first racing ticks with no setInput call, so only the start can clear what was held.
+  const runFromGreen = (ticks) => {
+    for (let t = 0; engine.getState().phase !== 'racing'; t++) {
+      assert.ok(t < 400, 'countdown did not end');
+      engine.step(MODE_DT);
+    }
+    const st = engine.getState();
+    const player = st.racers[st.playerIndex];
+    const before = { nitro: player.nitro, nitroMode: player.nitroMode };
+    for (let t = 0; t < ticks; t++) engine.step(MODE_DT);
+    return { player, before };
+  };
+  try {
+    // Arcade race that ends with the player still holding everything.
+    await engine.startRace({ circuitId: 'formula-fiktif', mode: 'arcade', vehicleId: 'bajaj-turbo', weatherId: 'dusk', aiCount: 0 });
+    engine.setInput(holding);
+    // Switch to Formula with a full start.
+    await engine.startRace({ circuitId: 'formula-fiktif', mode: 'formula', vehicleId: 'bajaj-turbo', weatherId: 'dusk', aiCount: 0 });
+    let run = runFromGreen(60);
+    assert.equal(run.player.speedMs < 0.5, true, `full start: no throttle carried over (speed ${run.player.speedMs})`);
+    assert.equal(run.player.nitro, run.before.nitro, 'full start: nitro not spent');
+    assert.equal(run.player.nitroMode, 'none');
+    // Same mode again through the preview path, which keeps the state object: the held input must not survive it either.
+    await engine.setupPreview({ circuitId: 'formula-fiktif', mode: 'formula', vehicleId: 'bajaj-turbo', weatherId: 'dusk', aiCount: 0 });
+    engine.setInput(holding);
+    engine.beginCountdownFromPreview(null);
+    run = runFromGreen(60);
+    assert.equal(run.player.speedMs < 0.5, true, `preview start: no throttle carried over (speed ${run.player.speedMs})`);
+    assert.equal(run.player.nitro, run.before.nitro, 'preview start: nitro not spent');
+    assert.equal(run.player.nitroMode, 'none');
+  } finally {
+    engine.dispose();
+  }
+});
+
+test('P3-06 Arcade, Formula, Arcade: each menu choice starts that mode, with the record key the mode reads', async () => {
+  const shared = load('packages/shared/src/index.ts');
+  const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
+  const { recordKey } = load('apps/web/src/storage/ProgressionStore.ts');
+  const id = 'formula-fiktif';
+  const engine = new RaceEngine();
+  try {
+    for (const pick of ['arcade', 'formula', 'arcade']) {
+      const mode = shared.availableMode(pick, id);
+      await engine.setupPreview({ circuitId: id, mode, vehicleId: 'bajaj-turbo', weatherId: 'dusk', aiCount: 0 });
+      assert.equal(engine.getState().mode, pick, `${pick} preview`);
+      await engine.startRace({ circuitId: id, mode, vehicleId: 'bajaj-turbo', weatherId: 'dusk', aiCount: 0 });
+      assert.equal(engine.getState().mode, pick, `${pick} start`);
+      assert.equal(recordKey(id, { mode }), pick === 'arcade' ? id : `${id}|formula|2lap|geo-v2`, `${pick} record key`);
+    }
+    // Formula asked for on a circuit the rule table does not open falls back to Arcade before the engine sees it.
+    assert.equal(shared.availableMode('formula', 'jakarta-scbd'), 'arcade');
+  } finally {
+    engine.dispose();
+  }
+});

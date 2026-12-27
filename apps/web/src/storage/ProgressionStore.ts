@@ -249,8 +249,8 @@ export class ProgressionStore {
     return { ok: true };
   }
 
-  public hasGhost(circuitId: CircuitId): boolean {
-    return this.loadGhost(circuitId) !== null;
+  public hasGhost(circuitId: CircuitId, scope: RecordScope = {}): boolean {
+    return this.loadGhost(circuitId, undefined, undefined, scope) !== null;
   }
 
   public saveGhost(circuitId: CircuitId, frames: GhostFrame[], vehicle = this.profile.selectedVehicle, weather = this.profile.selectedWeather, scope: RecordScope = {}): boolean {

@@ -2027,6 +2027,9 @@ body,
 /* Fixed thumb positions, including when a pickup becomes available. */
 .touch-controls.compact :is(.touch-reset, [data-touch="gas"], [data-touch="horn"]),
 .touch-controls.compact:not(.has-item) [data-touch="item"] { display: none; }
+/* Race modes that refuse a control hide its button (see MenuUI.applyRaceControls). */
+.touch-controls--no-item [data-touch="item"],
+.touch-controls--no-nitro [data-touch="nitro"] { display: none !important; }
 .compact .touch-right-pad [data-touch="brake"] { grid-area: 2 / 1; }
 .compact .touch-right-pad [data-touch="drift"] { grid-area: 2 / 2; }
 .compact .touch-right-pad [data-touch="nitro"] { grid-area: 1 / 2; }
