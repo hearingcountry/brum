@@ -100,7 +100,7 @@ test('Manual gas, auto gas and brake priority across input devices', () => {
 });
 
 for (const [circuitId, weatherId] of [['jakarta-hi', 'dusk'], ['jakarta-scbd', 'rain'], ['surabaya-tunjungan', 'dusk'],
-  ['malang-kayutangan', 'rain'], ['malang-veteran', 'heat42'], ['jogja-malioboro', 'dusk']]) {
+  ['malang-kayutangan', 'rain'], ['malang-veteran', 'heat42'], ['jogja-malioboro', 'dusk'], ['formula-fiktif', 'dusk']]) {
   test(circuitId + ' completes two laps with seven rivals and an exact PB replay', async () => {
     const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
     const { AiRacerManager } = load('apps/web/src/engine/AiRacer.ts');
@@ -111,7 +111,7 @@ for (const [circuitId, weatherId] of [['jakarta-hi', 'dusk'], ['jakarta-scbd', '
     const driver = new AiRacerManager();
     driver.reset([player], player);
     assert.equal(state.racers.length, 8);
-    for (let tick = 0; tick < 60 * 240 && state.phase !== 'finished'; tick++) {
+    for (let tick = 0; tick < 60 * 400 && state.phase !== 'finished'; tick++) { // 400 s cap: the 5.3 km loop takes ~273 s
       const input = driver.computeInput(player, { ...state, player, onEmitToast() {} }, 1 / 60);
       engine.setInput(input);
       engine.step(1 / 60);
@@ -183,6 +183,66 @@ test('Formula study has two distinct straights and a closed lap over 4 km', () =
   assert.equal(audit(loop).eligible, false);
 });
 
+// Braking zones of the fictional loop. Corners are runs of radius under v²/LAT_G, where the
+// bajaj top speed would exceed the corner speed. Each braking distance is (v² - vc²) / (2 · decel).
+// LAT_G = 12 m/s² is an assumed street-tyre limit; the game's tuning has no lateral grip figure.
+// shortcut: corner runs do not wrap across the finish line, safe while no corner sits on s = 0.
+function formulaBrakeZones() {
+  const { getTrackSpline, VEHICLES_BY_ID } = load('packages/shared/src/index.ts');
+  const spline = getTrackSpline('formula-fiktif');
+  const { baseMaxSpeedMs: vmax, brakeMs2: decel } = VEHICLES_BY_ID['bajaj-turbo'].physicsTuning;
+  const LAT_G = 12, limit = vmax * vmax / LAT_G;
+  const n = spline.sampleCount, span = 4, ds = spline.length / n;
+  const radius = spline.samples.map((_, i) => {
+    const a = spline.samples[(i - span + n) % n].tangent, b = spline.samples[(i + span) % n].tangent;
+    const la = Math.hypot(a.x, a.z), lb = Math.hypot(b.x, b.z);
+    const turn = Math.hypot(b.x / lb - a.x / la, b.z / lb - a.z / la);
+    return turn > 1e-4 ? span * 2 * ds / turn : Infinity;
+  });
+  const corners = [];
+  let open = null;
+  radius.forEach((r, i) => {
+    if (r >= limit) { if (open) corners.push(open); open = null; }
+    else if (!open) open = { r, s: spline.samples[i].s };
+    else if (r < open.r) Object.assign(open, { r, s: spline.samples[i].s });
+  });
+  if (open) corners.push(open);
+  const L = spline.length;
+  const zones = corners.map(({ r, s }) => {
+    const vc = Math.sqrt(LAT_G * r), distM = (vmax * vmax - vc * vc) / (2 * decel);
+    return { s, r, distM, at: (s - distM + L) % L };
+  });
+  return { spline, radius, zones };
+}
+
+test('Formula Fiktif braking points: every speed-limited corner has a finite, plausible braking distance', () => {
+  const { spline, radius, zones } = formulaBrakeZones();
+  assert.ok(zones.length >= 1);
+  for (const z of zones) assert.ok(Number.isFinite(z.distM) && z.distM > 0 && z.distM < 300, JSON.stringify(z));
+  // The same curvature estimate as computeMetrics(): the tightest corner must agree with it.
+  assert.ok(Math.abs(Math.min(...radius) - spline.computeMetrics().minCurvatureRadiusM) < 0.5);
+});
+
+test('Formula Fiktif overtaking line: two straights of 1 km or more, lap 4 to 6 km, a braking point after one', () => {
+  const { spline, zones } = formulaBrakeZones();
+  const { audit } = require('../scripts/geo/formula.cjs');
+  const result = audit(spline);
+  const long = result.straights.filter(st => st.length >= 1000);
+  assert.ok(long.length >= 2, JSON.stringify(result.straights));
+  assert.ok(spline.length >= 4000 && spline.length <= 6000);
+  const ahead = (from, to) => (to - from + spline.length) % spline.length;
+  const gaps = long.map(st => Math.min(...zones.map(z => ahead((st.from + st.length) % spline.length, z.at))));
+  assert.ok(gaps.some(gap => gap <= 250), 'gaps after each long straight: ' + gaps.map(Math.round));
+});
+
+test('Formula Fiktif has its own CircuitId and a record key no other circuit shares', () => {
+  const { CIRCUITS, CIRCUITS_BY_ID, eventCircuit } = load('packages/shared/src/tracks/index.ts');
+  assert.equal(CIRCUITS_BY_ID['formula-fiktif'].id, 'formula-fiktif');
+  assert.ok(CIRCUITS.some(c => c.id === 'formula-fiktif'));
+  assert.equal(eventCircuit('formula-fiktif'), 'geo-v2/formula-fiktif');
+  assert.equal(new Set(CIRCUITS.map(c => eventCircuit(c.id))).size, CIRCUITS.length);
+});
+
 test('Prop octree skips distant and hidden objects and refreshes on camera turn', () => {
   const { PropTree } = load('apps/web/src/render/PropTree.ts');
   const THREE = require('../apps/web/node_modules/three');
@@ -235,6 +295,28 @@ test('Tire effects follow contact, ignore teleports, pause and clear on reset', 
   fx.reset();
   assert.equal(fx.marks.count + fx.paper.count + fx.smoke.count, 0);
   fx.dispose();
+});
+
+test('Drift camera slides away from the drift direction and settles', () => {
+  const { CameraRig } = load('apps/web/src/render/CameraRig.ts');
+  const { getTrackSpline } = load('packages/shared/src/tracks/index.ts');
+  const THREE = require('../apps/web/node_modules/three');
+  const spline = getTrackSpline('jakarta-scbd');
+  // Lateral offset of the camera along its own right vector, after 3 s of a steady drift.
+  const lateral = driftDir => {
+    const camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.1, 1400);
+    const car = { pos: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, roll: 0, speedMs: 35, grounded: true,
+      drifting: driftDir !== 0, driftDir, airborneTimeMs: 0, fireTier: 0, nitroMode: 'none', splineS: 0,
+      stuntRollAngle: 0, wrongWay: false };
+    const state = { phase: 'racing', playerIndex: 0, racers: [car], introProgress: 1, shakeIntensity: 0, spline };
+    const rig = new CameraRig(camera);
+    for (let i = 1; i <= 180; i++) rig.update(state, 1 / 60, i / 60);
+    camera.updateMatrixWorld();
+    return camera.position.dot(new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion));
+  };
+  const neutral = lateral(0);
+  assert.ok(lateral(1) < neutral - 0.5, 'drift to the right must slide the camera left');
+  assert.ok(lateral(-1) > neutral + 0.5, 'drift to the left must slide the camera right');
 });
 
 test('Prop broad phase never drops a hit across signed cell boundaries', () => {

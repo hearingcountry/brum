@@ -8,12 +8,14 @@ export { SURABAYA_TUNJUNGAN_CIRCUIT } from './surabaya-tunjungan.js';
 
 import { geographicCircuit } from './geographic.js';
 import { KAYUTANGAN_CIRCUIT, VETERAN_CIRCUIT, MALIOBORO_CIRCUIT } from './districts.js';
+import { FORMULA_FIKTIF_CIRCUIT } from './formula-fiktif.js';
+export { FORMULA_FIKTIF_CIRCUIT } from './formula-fiktif.js';
 export const HI = geographicCircuit({ ...JAKARTA_BASE, id: 'jakarta-hi' });
 
 export const CIRCUITS: readonly CircuitDef[] = [
   JAKARTA_SCBD_CIRCUIT, HI,
   SURABAYA_TUNJUNGAN_CIRCUIT,
-  KAYUTANGAN_CIRCUIT, VETERAN_CIRCUIT, MALIOBORO_CIRCUIT,
+  KAYUTANGAN_CIRCUIT, VETERAN_CIRCUIT, MALIOBORO_CIRCUIT, FORMULA_FIKTIF_CIRCUIT,
 ];
 
 export const CIRCUITS_BY_ID: Record<CircuitId, CircuitDef> = {
@@ -23,6 +25,7 @@ export const CIRCUITS_BY_ID: Record<CircuitId, CircuitDef> = {
   'malang-kayutangan': KAYUTANGAN_CIRCUIT,
   'malang-veteran': VETERAN_CIRCUIT,
   'jogja-malioboro': MALIOBORO_CIRCUIT,
+  'formula-fiktif': FORMULA_FIKTIF_CIRCUIT,
 };
 
 const splineCache = new Map<CircuitId, TrackSpline>();
