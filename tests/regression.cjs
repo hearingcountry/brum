@@ -160,3 +160,85 @@ test('Geographic laps use local metres, stay near OSM and close cleanly', () => 
     assert.ok(deviation < 5);
   }
 });
+
+test('Portrait and landscape share a bounded render budget', () => {
+  const { renderRatio } = load('apps/web/src/render/resolution.ts');
+  for (const tier of [360, 540, 720, 1080]) {
+    const ratio = renderRatio(390, 844, 3, tier);
+    assert.equal(ratio, renderRatio(844, 390, 3, tier));
+    assert.ok(ratio * ratio * 390 * 844 <= tier * tier * 16 / 9 + 1);
+    assert.ok(ratio <= 2);
+  }
+  assert.ok(renderRatio(390, 844, 3, 720) > 1.5);
+  assert.equal(renderRatio(1920, 1080, 1, 1080), 1);
+});
+
+test('Formula study has two distinct straights and a closed lap over 4 km', () => {
+  const { audit, concept } = require('../scripts/geo/formula.cjs');
+  const spline = concept();
+  assert.ok(audit(spline).eligible);
+  assert.equal(spline.computeMetrics().closeApproaches.length, 0);
+  const loop = { length: 4500, sample: s => ({yaw: s < 600 || s > 4000 ? 0 : 2 * Math.PI * (s - 600) / 3400}) };
+  assert.equal(audit(loop).straights.length, 1);
+  assert.equal(audit(loop).eligible, false);
+});
+
+test('Prop octree skips distant and hidden objects and refreshes on camera turn', () => {
+  const { PropTree } = load('apps/web/src/render/PropTree.ts');
+  const THREE = require('../apps/web/node_modules/three');
+  const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 800);
+  let calls = 0, active = true;
+  const entries = Array.from({length: 40}, (_, i) => ({
+    mesh: new THREE.Group(), pos: new THREE.Vector3(0, 0, (i % 2 ? 1 : -1) * (20 + 10 * i)),
+    animate() { calls++; return active; },
+  }));
+  const tree = new PropTree(entries);
+  tree.update(camera, 0);
+  assert.equal(calls, 9);
+  assert.ok(entries[0].mesh.visible && !entries[1].mesh.visible);
+  camera.rotation.y = Math.PI;
+  tree.update(camera, 1);
+  assert.ok(!entries[0].mesh.visible && entries[1].mesh.visible);
+  active = false;
+  tree.update(camera, 2);
+  assert.ok(entries.every(e => !e.mesh.visible));
+});
+
+test('Tire effects follow contact, ignore teleports, pause and clear on reset', () => {
+  const { RoadEffects } = load('apps/web/src/render/RoadEffects.ts');
+  const THREE = require('../apps/web/node_modules/three');
+  const fx = new RoadEffects();
+  const axle = new THREE.Group(), wheel = new THREE.Group();
+  axle.add(wheel);
+  axle.position.z = -1;
+  const car = { speedMs: 35, grounded: true, drifting: true, pos: {y: 0}, vel: {x: 0,z: 35}, yaw: 0 };
+  const state = { phase: 'racing', playerIndex: 0, racers: [car], weatherId: 'heat42' };
+  const step = dt => fx.update(state, { wheels: [wheel] }, dt, false);
+  for (let i = 0; i < 60; i++) { axle.position.x += 0.5; step(1/60); }
+  assert.equal(fx.marks.count, 59);
+  assert.ok(fx.smoke.count && fx.paper.count);
+  axle.position.x += 100;
+  step(0);
+  step(1/60);
+  assert.equal(fx.marks.count, 59);
+  car.grounded = false;
+  step(1/60);
+  assert.equal(fx.previous.size, 0);
+  fx.reset();
+  assert.equal(fx.marks.count + fx.paper.count + fx.smoke.count, 0);
+  fx.dispose();
+});
+
+test('Prop broad phase never drops a hit across signed cell boundaries', () => {
+  const { PropGrid, PROP_RADIUS } = load('apps/web/src/engine/PropGrid.ts');
+  const props = Array.from({length: 61}, (_, i) => ({pos:{x: (i-30)*8, y:0, z:(i%7-3)*16}}));
+  const grid = new PropGrid(props);
+  props.forEach(({pos}, i) => {
+    for (let j = 0; j < 32; j++) {
+      const angle = Math.PI * j / 16;
+      const racer = {pos:{x:pos.x + Math.sin(angle)*PROP_RADIUS, z:pos.z + Math.cos(angle)*PROP_RADIUS}};
+      assert.ok(grid.near([racer])[i]);
+    }
+  });
+  assert.ok(!grid.near([]).some(Boolean));
+});

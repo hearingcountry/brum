@@ -31,6 +31,7 @@ interface VehicleInternalRefs {
   jukirHalo: THREE.Group;
   contactShadow: THREE.Mesh;
   // Bespoke per-vehicle interactive parts
+  cargo?: THREE.Group;
   angkotDoor?: THREE.Object3D;
   tahuBalls?: { mesh: THREE.InstancedMesh; balls: { basePos: THREE.Vector3; phase: number }[] };
   toaHorn?: THREE.Object3D;
@@ -1473,12 +1474,16 @@ function buildOjolGacor(
     p.rod(chromeMat, 0.022, [s * 0.18, 0.78, -0.45], [s * 0.2, 0.94, -1.0]);
     p.rod(chromeMat, 0.022, [s * 0.2, 0.94, -0.55], [s * 0.2, 0.94, -1.0]);
   }
-  p.soft(boxMat, 0.54, 0.42, 0.42, 0.06, 0, 1.17, -0.8);
-  p.soft(darkMat, 0.57, 0.1, 0.45, 0.04, 0, 1.39, -0.8);
-  p.box(limeMat, 0.55, 0.035, 0.43, 0, 1.0, -0.8);
-  p.soft(chromeMat, 0.06, 0.08, 0.03, 0.012, 0, 1.33, -1.03);
-  ctx.decals.add(bikePivot, 0.46, 0.18, 0, 1.19, -1.012, stickerPaint(['GO-NGEBUT'], '#00AA13', '#FFFFFF', '#B6FF2E'));
-  ctx.decals.add(bikePivot, 0.4, 0.075, 0, 1.055, -1.012, stickerPaint(['AWAS ADA MAKANAN'], '#FFD60A', '#141720'));
+  const cargo = refs.cargo = new THREE.Group();
+  cargo.name = 'delivery-box';
+  bikePivot.add(cargo);
+  const box = partsOf(cargo);
+  box.soft(boxMat, 0.54, 0.42, 0.42, 0.06, 0, 1.17, -0.8);
+  box.soft(darkMat, 0.57, 0.1, 0.45, 0.04, 0, 1.39, -0.8);
+  box.box(limeMat, 0.55, 0.035, 0.43, 0, 1.0, -0.8);
+  box.soft(chromeMat, 0.06, 0.08, 0.03, 0.012, 0, 1.33, -1.03);
+  ctx.decals.add(cargo, 0.46, 0.18, 0, 1.19, -1.012, stickerPaint(['GO-NGEBUT'], '#00AA13', '#FFFFFF', '#B6FF2E'));
+  ctx.decals.add(cargo, 0.4, 0.075, 0, 1.055, -1.012, stickerPaint(['AWAS ADA MAKANAN'], '#FFD60A', '#141720'));
 
   // Tail: fender, lamp, indicators, plate, muffler
   p.put(new THREE.TorusGeometry(0.42, 0.03, 6, 14, Math.PI * 0.55).rotateZ(Math.PI * 0.3).rotateY(Math.PI / 2), darkMat, 0, 0.34, -0.78).scale.x = 3;
@@ -1815,15 +1820,19 @@ export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
     ...refs.frontSteerPivots,
     ...wheels.map((w) => w.parent!),
   ]);
-  for (const o of [refs.angkotDoor, refs.toaHorn, refs.emakRiderPivot, refs.stroboRedFlare, refs.stroboBlueFlare, refs.emakLeftHalo, refs.emakRightHalo]) {
+  for (const o of [refs.cargo, refs.angkotDoor, refs.toaHorn, refs.emakRiderPivot, refs.stroboRedFlare, refs.stroboBlueFlare, refs.emakLeftHalo, refs.emakRightHalo]) {
     if (o) animated.add(o);
   }
   for (const o of refs.horegCones ?? []) animated.add(o);
-  for (const o of [refs.angkotDoor, refs.toaHorn, refs.emakRiderPivot, ...(refs.horegCones ?? [])]) {
+  for (const o of [refs.cargo, refs.angkotDoor, refs.toaHorn, refs.emakRiderPivot, ...(refs.horegCones ?? [])]) {
     if (o) disposables.geometries.push(...bakeStatic(o, animated));
   }
   disposables.geometries.push(...bakeStatic(bodyGroup, animated));
 
+  let wheelie = 0;
+  let dive = 0;
+  let boxOffset = 0;
+  let boxVelocity = 0;
   const ballPose = new THREE.Object3D();
 
   const updateRig = (state: VehicleSimState, dt: number, elapsedSec: number): void => {
@@ -1913,7 +1922,31 @@ export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
           : state.nitroMode !== 'none'
             ? -0.035
             : 0;
-    bodyGroup.rotation.x += (boostWheelie - bodyGroup.rotation.x) * clamp(safeDt * 8, 0, 1);
+    wheelie += (boostWheelie - wheelie) * clamp(dt * 8, 0, 1);
+    bodyGroup.rotation.x = wheelie;
+
+    // Pivot about the front contact patch. The chassis already has pitch from the sim.
+    if (wheels.length === 2) {
+      const target = state.grounded && !state.drifting
+        ? clamp(((state.brake ?? 0) - 0.65) / 0.35, 0, 1) * clamp((state.speedMs - 6) / 16, 0, 1)
+        : 0;
+      const previous = dive;
+      dive += (target - dive) * (1 - Math.exp(-dt * 13));
+      if (!state.grounded) dive = 0;
+      bodyGroup.rotation.x += dive * 0.135;
+      bodyGroup.position.y += 0.94 * (dive * 0.135 + Math.max(0, -state.pitch) * dive);
+      if (refs.cargo) {
+        // The rack drops away on release. Integrate the sprung load in short steps.
+        boxVelocity += (previous - dive) * 1.7;
+        for (let left = dt; left > 0; left -= 1 / 120) {
+          const h = Math.min(left, 1 / 120);
+          boxVelocity -= (240 * boxOffset + 8 * boxVelocity) * h;
+          boxOffset = clamp(boxOffset + boxVelocity * h, -0.012, 0.11);
+          if (boxOffset <= -0.012 && boxVelocity < 0) boxVelocity *= -0.48;
+        }
+        refs.cargo.position.y = boxOffset;
+      }
+    }
 
     // 6. Contact shadow hides smoothly while airborne
     const airFade = state.grounded ? 1 : clamp(1 - state.airborneTimeMs / 650, 0.12, 0.65);

@@ -416,7 +416,7 @@ export class CameraRig {
     // Compute clean peripheral radial Speed Blur ONLY above 38 m/s (~137 km/h) or Nitro/Shockwave!
     const rawSpeedBlur =
       state.phase === 'racing'
-        ? clamp((Math.abs(player.speedMs) - 38) / 30, 0, 0.58) +
+        ? clamp((Math.abs(player.speedMs) - 38) / 110, 0, 0.15) +
           (player.nitroMode === 'shockwave'
             ? 0.38
             : player.fireTier === 3
@@ -427,7 +427,7 @@ export class CameraRig {
         : 0;
     this.smoothedSpeedBlur = lerp(
       this.smoothedSpeedBlur,
-      clamp(rawSpeedBlur, 0, 1),
+      clamp(rawSpeedBlur, 0, 0.24),
       clamp(safeDt * 7, 0, 1),
     );
     this.smoothedTiltShift = lerp(

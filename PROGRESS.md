@@ -1,5 +1,13 @@
 # Progres Brum
 
+## 27 Desember 2026 · audit HP dan fisika
+
+Pratinjau menu yang dibatasi 30 FPS ikut memicu penurunan resolusi otomatis sampai 360p. Adaptasi kini hanya berjalan saat balapan. Batas piksel memperhitungkan sisi pendek dan luas layar. Mode ringkas menampilkan lima tombol tetap dan ITEM saat tersedia. Pengaturan lengkap dan reset ada di jeda.
+
+Octree menyaring kotak item, token dan rintangan berdasarkan frustum serta jarak 180 m sebelum animasi. Grid 16 m menyaring tabrakan dengan rintangan statis sambil mempertahankan urutan pemeriksaan. Jejak ban mengikuti posisi roda belakang pemain. Asap memakai integrasi kerapatan bola pada billboard, kertas memakai gravitasi dan hambatan udara. Ada batas 192 segmen jejak, 48 kepulan dan 12 kertas. Blur radial diperingan. Motor menukik saat direm dan boks ojol memakai pegas teredam secara visual. Model kontak ban dan rekor tetap sama.
+
+Typecheck, build dan 15 tes lulus, termasuk dua lap AI di enam sirkuit. Lihat [P1](docs/roadmap/P1.md) untuk uji browser dan [P3](docs/roadmap/P3.md) untuk audit enam lintasan dan studi Formula 5,31 km.
+
 ## 27 Desember 2026 · tiga lintasan baru
 
 Malang Kayutangan (2,39 km), Jalan Veteran–kampus UB (3,30 km) dan Jogja Malioboro (3,22 km) ditambahkan dari data OSM, masing-masing dengan landmark, palet, kartu dan papan peringkat lokal. Kota Malang dan Yogyakarta tidak masuk tim City Wars; kendaraan dan item mengikuti set Surabaya.

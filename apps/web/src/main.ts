@@ -430,6 +430,8 @@ class BrumApp {
     // Render 60 FPS 2D Canvas HUD when actively racing or in finish celebration
     if (this.mode === 'racing' || this.mode === 'finishing') {
       this.hud.render(state, dt, {
+        touch: this.menu.touchEnabled,
+        compactTouch: this.menu.compactDriving,
         fps: this.renderer.getEffectiveFps(),
         quality: this.renderer.getQuality(),
         cameraMode: this.renderer.getCameraMode(),
@@ -452,7 +454,10 @@ class BrumApp {
   }
 
   private buildVehicleInput(): VehicleInput {
-    const autoAccel = this.store.getProfile().settings.autoAccel;
+    const state = this.engine.getState();
+    const player = state?.racers[state.playerIndex];
+    this.menu.setItemAvailable(!!player?.heldItem);
+    const autoAccel = this.store.getProfile().settings.autoAccel || this.menu.compactDriving;
 
     const up = this.keys.has('KeyW') || this.keys.has('ArrowUp');
     const down = this.keys.has('KeyS') || this.keys.has('ArrowDown');
