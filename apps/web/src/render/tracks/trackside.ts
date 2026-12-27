@@ -1,13 +1,23 @@
 import * as THREE from 'three';
-import type { CircuitId } from '@brum/shared';
+import { guardrailInset, GUARDRAIL_STEP_M, type CircuitDef, type CircuitId } from '@brum/shared';
 import type { Kit, Ring } from './kit';
 
 /** Barriers, banners, grandstands and street life shared by every circuit. */
 
-// Barrier centre line. The car's centre is stopped at 8.15 m; the city's own
+// Arcade barrier centre line. The car's centre is stopped at 8.15 m; the city's own
 // lamp poles (9.15 m) stand just inside this and its crowds only at corners.
 const BARRIER = 9.38;
-const PANEL = 4;
+const PANEL = GUARDRAIL_STEP_M;
+export const PANEL_DEPTH = 0.26;
+
+/**
+ * Lateral centre of a barrier panel. Circuits with a unified guardrail put the panel's inner face on
+ * the Rapier wall; Arcade keeps its fixed line.
+ */
+export function barrierLateral(circuit: CircuitDef, halfWidth: number): number {
+  if (circuit.wallFaceInset === undefined) return BARRIER;
+  return halfWidth + guardrailInset(circuit) + PANEL_DEPTH / 2;
+}
 
 interface Style {
   /** Overhead power lines on poles. */
@@ -428,18 +438,21 @@ export function buildTrackside(kit: Kit): (elapsedSec: number) => void {
       // Pedestrian gaps, so shopfronts, landmarks and the street stalls breathe.
       if (pockets.some(p => p.side === side && gap(s, p.s) < p.half)) continue;
       if (cornerCrowd(s, side) || gap(s, 0) < 4 || (i % 16 >= 14 && !inStand(s, side)) || (low && i % 9 > 1)) continue;
-      const a = kit.at(s - step / 2, side * BARRIER), b = kit.at(s + step / 2, side * BARRIER);
-      const m = kit.at(s, side * BARRIER);
+      const lat = (u: number) => barrierLateral(circuit, spline.sample(u).halfWidth);
+      const a = kit.at(s - step / 2, side * lat(s - step / 2)), b = kit.at(s + step / 2, side * lat(s + step / 2));
+      const m = kit.at(s, side * lat(s));
       const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2;
       const length = Math.hypot(b.x - a.x, b.z - a.z);
       if (length < 1.5 || length > 6) continue;
-      // Reject if any leg of the loop comes near, or the panel would cut a house.
-      if ([a, b, m, { x, z }].some(p => kit.distanceToTrack(p.x, p.z) < 9.2 || built(p.x, p.z))) continue;
+      // Reject if any leg of the loop comes near, or the panel would cut a house. Arcade: 9.2 m from the
+      // centreline. Unified guardrail: 0.18 m inside the panel line, the same gap Arcade's 9.2 has to 9.38.
+      const nearTrack = circuit.wallFaceInset === undefined ? 9.2 : lat(s) - 0.18;
+      if ([a, b, m, { x, z }].some(p => kit.distanceToTrack(p.x, p.z) < nearTrack || built(p.x, p.z))) continue;
       if (used.some(([ux, uz]) => Math.hypot(ux - x, uz - z) < 2)) continue;
       used.push([x, z]);
       const yaw = Math.atan2(b.x - a.x, b.z - a.z);
       const height = low ? 0.6 : 1;
-      kit.box(x, 0.2 + height / 2, z, 0.26, height, length - 0.06, i % 2 ? '#d5d2c9' : '#c4c1b9', yaw);
+      kit.box(x, 0.2 + height / 2, z, PANEL_DEPTH, height, length - 0.06, i % 2 ? '#d5d2c9' : '#c4c1b9', yaw);
       if (run-- <= 0) {
         run = 3 + Math.floor(rand() * 4);
         brand = (brand + 1 + Math.floor(rand() * (BRANDS.length - 1))) % BRANDS.length;

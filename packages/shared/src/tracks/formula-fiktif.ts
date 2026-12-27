@@ -29,6 +29,7 @@ export const FORMULA_FIKTIF_CIRCUIT: CircuitDef = {
   defaultWeather: 'dusk',
   laps: 2,
   lengthMeters: LENGTH_M,
+  wallFaceInset: 0.8,
   controlPoints: CONTROL_POINTS,
   sectors: SECTOR_MARKS.map(([sStart, name], index) => ({
     index, name, subtitle: name, landmark: name,

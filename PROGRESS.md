@@ -5,8 +5,8 @@
 | Bagian | Kondisi |
 |---|---|
 | Permainan | Tujuh trek dengan aturan Arcade. Formula Fiktif sudah dapat dimainkan. Pemilih mode Formula belum tersedia. |
-| Prioritas | **Siap · [P3-02](docs/roadmap/P3.md#p3-02)**. Definisikan muka dalam dinding dari sampel spline yang sama untuk renderer dan Rapier. |
-| Masalah terbuka | Sasis menembus bidang dinding hingga 1,77 m dalam audit. Nitro aktif dan pemicu rambu 100/50 m tidak bekerja di Formula Fiktif. |
+| Prioritas | **Siap ditinjau · [P3-02](docs/roadmap/P3.md#p3-02)**. Muka dalam dinding Formula kini satu definisi untuk Rapier, panel dan batas pengendali. Uji kamera di browser belum dilakukan, jadi belum dicentang. |
+| Masalah terbuka | Sasis menembus bidang dinding hingga 1,77 m dalam audit. Nitro aktif dan pemicu rambu 100/50 m tidak bekerja di Formula Fiktif. Panel pembatas Formula menutupi sekitar 81 % tiap sisi; celahnya belum diuji di kamera (P3-02). |
 | Peta | [P4](docs/roadmap/P4.md) mencakup dua studi rute. Jalur penghubung belum diverifikasi. |
 | Infrastruktur | Rekor lokal. ID D1 masih contoh. Klasemen produksi belum diverifikasi. |
 
@@ -14,9 +14,42 @@
 
 1. Ikuti [panduan setup dan serah terima](docs/PANDUAN-DEVELOPER.md). Jalankan `pnpm roadmap`.
 2. Baca [audit mode](docs/AUDIT-MODE-BALAP.md) dan buka [P3](docs/roadmap/P3.md). Jalankan `node scripts/geo/audit-race.cjs`.
-3. Ambil P3-02. P3-01 selesai dan tabel dua pengulangan ada di riwayat. Perbarui status di tabel ini ketika mulai dan simpan bukti di riwayat.
+3. Tinjau P3-02 di browser: kamera kejar dan pengemudi, serta celah panel di lurusan, tikungan dan finis. Setelah itu kerjakan P3-03. Perbarui status di tabel ini ketika mulai dan simpan bukti di riwayat.
 
 ## Riwayat pekerjaan
+
+### 27 Desember 2026 · P3-02 · Muka dalam dinding dari sampel yang sama · Siap ditinjau
+
+- Tujuan dan batas pekerjaan — Satu definisi muka dalam dinding Formula Fiktif untuk Rapier, panel pembatas dan batas pengendali. Arcade tidak berubah. Kontak dinding (P3-03) dan uji kamera di browser tidak dikerjakan.
+- Revisi awal dan cara reproduksi — Cabang `feat/p3-02-wall-face` dari `9659500`. Sebelum perubahan: Rapier 8,80 m (halfWidth + 0,8), batas pengendali 8,65 m (halfWidth + 0,65), panel 9,38 m (konstanta). Celah 0,58 m antara panel dan dinding fisik. Pembanding: `node scripts/geo/audit-race.cjs` dan penangkapan geometri semua trek (koleksi Rapier dan panel) dari `HEAD` serta pohon kerja.
+- Perubahan dan berkas utama — `packages/shared/src/spline.ts` menambah `guardrailInset`, `centreLimitInset`, `guardrailSegments` dan `GUARDRAIL_STEP_M`. `types.ts` dan `formula-fiktif.ts` menambah `wallFaceInset: 0.8`; trek lain tidak memakainya dan tetap memakai nilai lama. `RapierWorld.buildTrack` membangun dinding Formula dengan titik tiap 4 m (1.328 per sisi, sebelumnya 480). `trackside.ts` (`barrierLateral`) meletakkan panel dengan muka dalam pada muka dinding. `VehicleController` memakai `centreLimitInset`. `scripts/geo/wall-contact.cjs` membaca muka yang sama. `tests/regression.cjs` mendapat satu tes untuk Formula dan nilai Arcade.
+- Hasil sebelum → sesudah — Audit empat kasus tidak berubah sampai angka mentah (frame kontak, penetrasi, simpangan, frame nitro):
+
+| Setir | Nitro | Frame kontak | Penetrasi maks (m) | Simpangan terjauh (m) |
+|---|---|---:|---:|---:|
+| −1 | mati | 354 → 354 | 1,300278 → 1,300278 | −5,45 → −5,45 |
+| −1 | hidup | 364 → 364 | 1,266821 → 1,266821 | −5,45 → −5,45 |
+| +1 | mati | 152 → 152 | 1,764331 → 1,764331 | 9,51 → 9,51 |
+| +1 | hidup | 169 → 169 | 1,766575 → 1,766575 | 7,62 → 7,62 |
+
+  Penyebabnya: penetrasi dan simpangan ditentukan oleh batas pengendali 8,65 m, yang tidak berubah. Sisi dinding fisik di 8,80 m juga tidak berubah. Dinding yang lebih rapat tidak mengubah lintasan pada empat kasus ini, jadi angka 1,3 sampai 1,77 m tetap dan belum menjadi bukti perbaikan. Penyebab tetap ada untuk P3-03.
+
+  Geometri Formula (dari skrip Node, bukan dari browser):
+
+| Ukuran | Sebelum | Sesudah |
+|---|---|---|
+| Titik dinding fisik per sisi | 480 (≈11 m) | 1.328 (4 m, sama dengan panel) |
+| Selisih titik tengah tali terhadap muka 8,80 m, terburuk (tikungan ≈ 61,6 m) | −262 mm (s ≈ 2.506 m) | −74 mm (s ≈ 2.509 m) |
+| Rata-rata selisih tali | 47 mm | 6,5 mm |
+| Pusat panel dari garis tengah | 9,31–9,44 m | 8,86–8,99 m (muka dalam 8,80 m) |
+| Jumlah panel kiri / kanan | 1.060 / 1.086 | 1.060 / 1.086 (posisi sama; satu panel bergeser 1 m karena pembulatan) |
+| Tutupan panel per sisi | 80,7 % / 80,9 % | 80,7 % / 80,9 % |
+
+  Arcade: penangkapan Rapier (kolider trimesh 960 titik dan 14 titik, roundCuboid) dan bagian visual (`Kit.box`, atribut posisi) untuk enam trek identik byte per byte. Penangkapan sebelum perubahan diulang dan hasilnya sama, lalu dibandingkan dengan hasil sesudah perubahan.
+
+- Pemeriksaan dan lingkungan — `npm test`: `ℹ tests 24`, `ℹ pass 24`, `ℹ fail 0` (23 lama dan 1 baru). Tes baru gagal bila dinding Rapier kembali ke 480 titik atau panel kembali ke 9,38 m (diuji dengan dua mutasi). `npm run typecheck` dan `npm run build` lulus. `git diff --check` bersih. Node v24.11.1 di Windows.
+- Belum diuji, risiko atau hambatan — **Belum diuji: kamera kejar dan pengemudi tanpa celah** (perlu browser). Tutupan panel 81 % per sisi tidak berubah dan belum diputuskan apakah celah boleh tetap. Celah itu berasal dari aturan tata letak (setiap 16 panel dua dilewati; warung di sisi; zona start/finish). Sekitar 95 dari 115 celah kanan dan 94 dari 112 celah kiri berukuran 8 m. Celah finis sekitar 8 m tiap sisi. Ini tidak dikoreksi. Sasis masih menembus dinding (penetrasi 1,3–1,8 m) karena batas pengendali 8,65 m belum dikoreksi (P3-03). Chord 4 m masih menyimpang hingga 74 mm di tikungan terketat. Belum diuji di HP dan FPS.
+- Langkah berikutnya — Uji kamera kejar dan pengemudi di browser untuk Formula Fiktif, lalu centang P3-02 jika tidak ada celah yang mengganggu. Setelah itu P3-03 mengganti batas pengendali 8,65 m dengan jarak sasis dan arah. Keputusan celah panel perlu diambil sebelum P3-03.
 
 ### 27 Desember 2026 · P3-01 · Pengukuran kontak dinding · Selesai
 

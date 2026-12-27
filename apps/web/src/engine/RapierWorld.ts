@@ -1,4 +1,4 @@
-import type { CircuitDef, RampDef, SurfaceType, TrackSpline, Vec3 } from '@brum/shared';
+import { guardrailInset, guardrailSegments, type CircuitDef, type RampDef, type SurfaceType, type TrackSpline, type Vec3 } from '@brum/shared';
 import type * as RapierType from '@dimforge/rapier3d-compat';
 
 type RapierModule = typeof RapierType;
@@ -227,16 +227,17 @@ export class RapierWorld {
       .setRestitution(0.0);
     world.createCollider(roadDesc);
 
-    // 2. Smooth invisible guardrail walls at ±(halfWidth + 0.8)
+    // 2. Smooth invisible guardrail walls at ±(halfWidth + inset); barrier panels read the same face
+    const wallSegs = guardrailSegments(circuit, spline.length, segCount);
     for (const side of [-1, 1] as const) {
-      const wallVerts = new Float32Array(segCount * 2 * 3);
-      const wallIndices = new Uint32Array(segCount * 2 * 3);
+      const wallVerts = new Float32Array(wallSegs * 2 * 3);
+      const wallIndices = new Uint32Array(wallSegs * 2 * 3);
       const wallHeight = 5.5;
 
-      for (let i = 0; i < segCount; i++) {
-        const s = (i / segCount) * spline.length;
+      for (let i = 0; i < wallSegs; i++) {
+        const s = (i / wallSegs) * spline.length;
         const smp = spline.sample(s);
-        const offset = side * (smp.halfWidth + 0.8);
+        const offset = side * (smp.halfWidth + guardrailInset(circuit));
 
         const bx = smp.pos.x + smp.right.x * offset;
         const by = smp.pos.y + smp.right.y * offset - 0.5;
@@ -256,7 +257,7 @@ export class RapierWorld {
 
         const i0 = i * 2;
         const i1 = i0 + 1;
-        const nextI = (i + 1) % segCount;
+        const nextI = (i + 1) % wallSegs;
         const i2 = nextI * 2;
         const i3 = i2 + 1;
 

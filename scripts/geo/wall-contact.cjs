@@ -23,12 +23,13 @@ const CONTACT_EPS_M = 0.01;          // a frame counts as contact above 1 cm of 
 const MIN_STEER_TRAVEL_M = 1;        // steering must move the car at least this far from its start
 const WALL_CASES = [-1, 1].flatMap(steer => [false, true].map(nitro => ({ steer, nitro })));
 
-// Geometric overlap of the rounded chassis box against the wall plane at halfWidth + 0.8 (the Rapier wall).
+// Geometric overlap of the rounded chassis box against the wall plane at halfWidth + guardrailInset (the Rapier wall).
 // This is an estimate from the box footprint, not the solver's contact depth.
 async function measureWallContact({ steer, nitro }) {
   const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
-  const { getTrackSpline, getVehicle } = load('packages/shared/src/index.ts');
+  const { getTrackSpline, getVehicle, getCircuit, guardrailInset } = load('packages/shared/src/index.ts');
   const spline = getTrackSpline(CIRCUIT_ID);
+  const face = guardrailInset(getCircuit(CIRCUIT_ID));
   const size = getVehicle(VEHICLE_ID).physicsTuning.chassisSize;
   const engine = new RaceEngine();
   try {
@@ -65,7 +66,7 @@ async function measureWallContact({ steer, nitro }) {
       const angle = car.yaw - sample.yaw;
       const extent = (Math.max(0.55, size.x * 0.45) - 0.16) * Math.abs(Math.cos(angle))
         + (Math.max(0.95, size.z * 0.45) - 0.16) * Math.abs(Math.sin(angle)) + 0.16;
-      const overlap = Math.abs(lateralX) + extent - (sample.halfWidth + 0.8);
+      const overlap = Math.abs(lateralX) + extent - (sample.halfWidth + face);
       if (!Number.isFinite(overlap) || !Number.isFinite(lateralX)) { out.nonFiniteFrames++; continue; }
       out.peakPenetrationM = Math.max(out.peakPenetrationM, overlap);
       if (overlap > CONTACT_EPS_M) out.contactFrames++;
