@@ -533,9 +533,11 @@ export class AiRacerManager {
     // Auto-reset if stuck off-track or severely reversed
     const resetJustPressed = racer.wrongWay && racer.speedMs < 5;
 
+    // Formula AI brakes with the same full command as the player's brake key. Arcade keeps its softer 0.35.
+    const brakeCommand = ctx.mode === 'formula' ? 1 : 0.35;
     return {
       throttle: clamp(throttle, 0, 1),
-      brake: Math.abs(yawErr) > 1.15 && racer.speedMs > 24 ? 0.35 : 0,
+      brake: Math.abs(yawErr) > 1.15 && racer.speedMs > 24 ? brakeCommand : 0,
       steer,
       hopHeld,
       hopJustPressed,

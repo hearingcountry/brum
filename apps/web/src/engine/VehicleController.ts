@@ -2,10 +2,13 @@ import {
   centreLimitInset,
   chassisLateralSupport,
   FIRE_TIER_SPEED_MULT,
+  formulaGripLimitMs2,
+  formulaGripLoad,
   getVehicle,
   type CircuitDef,
   type CombatEvent,
   type FireTier,
+  type RaceMode,
   type RampDef,
   type TrackSpline,
   type Vec3,
@@ -108,6 +111,8 @@ export interface VehicleStepContext {
   raceTimeMs: number;
   totalLaps: number;
   racingActive: boolean;
+  /** Formula switches on the shared tyre and downforce limits (formulaGrip.ts) for player and AI alike. */
+  mode: RaceMode;
   /** False in Formula: drift still runs, but its stage boosts and release kick do not. */
   driftBoostAllowed: boolean;
   allRacers: VehicleSimState[];
@@ -402,6 +407,7 @@ export class VehicleController {
     const def = getVehicle(state.vehicleId);
     const tuning = def.physicsTuning;
     const { circuit, spline, weatherId } = ctx;
+    const formula = ctx.mode === 'formula';
 
     // Tick down auxiliary cooldowns
     aux.hopBufferMs = Math.max(0, aux.hopBufferMs - dtMs);
@@ -920,7 +926,10 @@ export class VehicleController {
 
       if (brake > 0.01) {
         if (vFwd > 1.5) {
-          vFwd = Math.max(0, vFwd - tuning.brakeMs2 * weatherBrakeMult * brake * safeDt);
+          let decel = tuning.brakeMs2 * weatherBrakeMult * brake;
+          // Formula: the brakes cannot stop the car faster than the tyres hold it (downforce included).
+          if (formula) decel = Math.min(decel, formulaGripLimitMs2(vFwd, tuning.massKg) * weatherGripMult);
+          vFwd = Math.max(0, vFwd - decel * safeDt);
         } else {
           // Reverse
           vFwd = Math.max(-14, vFwd - 14 * brake * safeDt);
@@ -938,9 +947,11 @@ export class VehicleController {
       }
 
       // Lateral grip cancellation (crisp street bite normally, silky rear slip while drifting!)
+      // Formula: grip rises with downforce load (1 at a standstill). Arcade keeps load 1.
+      const gripLoad = formula ? formulaGripLoad(Math.abs(vFwd), tuning.massKg) : 1;
       const grip = state.drifting
-        ? clamp(tuning.driftLateralGrip * weatherDriftGripMult, 0.18, 0.6)
-        : clamp(tuning.lateralGrip * weatherGripMult, 0.68, 0.98);
+        ? clamp(tuning.driftLateralGrip * weatherDriftGripMult * gripLoad, 0.18, 0.6)
+        : clamp(tuning.lateralGrip * weatherGripMult * gripLoad, 0.68, 0.98);
       // Frame-rate normalized exponential damping
       const latRetain = Math.pow(1 - grip, safeDt * 12);
       vLat *= latRetain;

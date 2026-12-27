@@ -5,6 +5,7 @@ export * from './raceMode.js';
 export * from './spline.js';
 export * from './tracks/index.js';
 export * from './vehicles.js';
+export * from './formulaGrip.js';
 export * from './items.js';
 export * from './gamification.js';
 export * from './protocol.js';
