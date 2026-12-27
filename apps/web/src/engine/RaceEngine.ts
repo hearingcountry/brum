@@ -687,6 +687,7 @@ export class RaceEngine {
       raceTimeMs: st.raceTimeMs,
       totalLaps: st.totalLaps,
       racingActive: st.phase === 'racing' || st.phase === 'finished',
+      mode: st.mode,
       driftBoostAllowed: isActionAllowed(st.mode, 'driftBoost'),
       allRacers: st.racers,
       emitAudio: (cue) => this.emitAudio(cue),

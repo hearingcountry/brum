@@ -1147,3 +1147,146 @@ test('P3-07 Worker guard: the open-wheel car is refused by Arcade paths, every A
   assert.equal(finish.status, 400);
   assert.equal((await finish.json()).error, 'INVALID_VEHICLE');
 });
+
+// P3-08 · one Formula tyre, downforce and braking model for player and AI (shared/formulaGrip.ts). Arcade never reads it.
+const formulaStop = require('../scripts/geo/formula-stop.cjs');
+const STOP_TOLERANCE_M = 0.05;  // player and AI stop within 5 cm of each other from the same start speed
+const LINE_TOLERANCE_M = 0.01;  // cornering offsets at 10, 20 and 30 m agree within 1 cm
+const P308_NO_INPUT = { throttle: 0, brake: 0, steer: 0, hopHeld: false, hopJustPressed: false, driftBoostJustPressed: false,
+  nitroHeld: false, nitroJustPressed: false, spin360JustPressed: false, itemJustPressed: false, itemBackward: false,
+  airPitch: 0, airRoll: 0, resetJustPressed: false, seq: 0 };
+// Pre-change Arcade traces (arcade-trace.cjs on main at 1bd61d3): 6 circuits x 2 vehicles, 900 ticks, 3 AI, seeded items.
+const ARCADE_TRACE_SHA256 = {
+  "jakarta-scbd|lcgc-scbd": "00ef37b8bfed749f592550b64d22b2e52506c51d29a9bda4ca9e711bd1d841a4",
+  "jakarta-scbd|bajaj-turbo": "4b6fdb643cd6b962e5e6165a5a8c1b1f49de24c7a54dc24a654fa0ad97dbbce9",
+  "jakarta-hi|lcgc-scbd": "85f5ed5b98a20013a5c57765d32f2f28c13eb07ca6f825a3d95370a3af42472e",
+  "jakarta-hi|bajaj-turbo": "f975802436bb6c93b93436823b9ab1643257193f351789137f52650d1699ae94",
+  "surabaya-tunjungan|lcgc-scbd": "f5419b4ac4eb691da8f39dee8a5eb3c4df2ec82f9d2a8649daf8cc2d192bb582",
+  "surabaya-tunjungan|bajaj-turbo": "aa610203951099c3ecda0d71b4468fef757163cbf88c24d6e64332c1c905b978",
+  "malang-kayutangan|lcgc-scbd": "b1b9d8eb39f282e2d11f7d053bdb02aba1f85e7fb465416cc24c059810c0084b",
+  "malang-kayutangan|bajaj-turbo": "46cd1e9b592d7be6a8ca88ad06979921f88fba9d39843f5cacec50f118dbb893",
+  "malang-veteran|lcgc-scbd": "43ff1832e1d18b099d9a96998c37add6ac5bf7d8e69647ef831768762b4ef171",
+  "malang-veteran|bajaj-turbo": "a5c14a70d6898a0b1e50bfbcd48459d6f903dd8310318b15f83980a545a5fd01",
+  "jogja-malioboro|lcgc-scbd": "0bc96858bbcba2823b1b3d2e9632598cded672d3be1357cf48b8be1d3fce78e2",
+  "jogja-malioboro|bajaj-turbo": "81e58405a03dccfb7fd4569792a8e7c10e1af8b9169f0fd679fb8313b007936b",
+};
+
+// Same trace as scripts/geo/arcade-trace.cjs: fixed Math.random seed per run, same input script, same row flattening.
+async function arcadeTraceHashes() {
+  const crypto = require('node:crypto');
+  const shared = load('packages/shared/src/index.ts');
+  const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
+  const realRandom = Math.random;
+  let seed = 12345;
+  Math.random = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const inputAt = tick => {
+    let steer = Math.sin(tick / 90);
+    if (tick >= 600 && tick < 720) steer = 1;
+    if (tick >= 720 && tick < 780) steer = -1;
+    return { throttle: tick < 880 ? 1 : 0, brake: tick >= 880 ? 1 : 0, steer, nitroHeld: tick >= 200 && tick < 220,
+      nitroJustPressed: tick === 200, hopHeld: false, hopJustPressed: tick === 400, driftBoostJustPressed: false,
+      itemJustPressed: false, itemBackward: false, resetJustPressed: false, spin360JustPressed: false,
+      airPitch: 0, airRoll: 0, seq: tick };
+  };
+  const out = {};
+  try {
+    for (const circuit of shared.CIRCUITS.filter(c => c.wallFaceInset === undefined)) {
+      for (const vehicleId of ['lcgc-scbd', shared.VEHICLES[0].id]) {
+        seed = 12345;
+        const engine = new RaceEngine();
+        const rows = [];
+        try {
+          await engine.startRace({ circuitId: circuit.id, vehicleId, aiCount: 3, weatherId: circuit.defaultWeather });
+          const state = engine.getState();
+          for (let tick = 0; tick < 900; tick++) {
+            engine.setInput(inputAt(tick));
+            engine.step(1 / 60);
+            for (const r of state.racers) {
+              rows.push([tick, r.id, r.pos.x, r.pos.y, r.pos.z, r.yaw, r.vel.x, r.vel.y, r.vel.z, r.lateralX, r.splineS, r.speedMs]);
+            }
+          }
+        } finally {
+          engine.dispose();
+        }
+        const flat = Float64Array.from(rows.flatMap(row => row.filter(v => typeof v === 'number')));
+        out[`${circuit.id}|${vehicleId}`] = crypto.createHash('sha256').update(Buffer.from(flat.buffer)).digest('hex');
+      }
+    }
+  } finally {
+    Math.random = realRandom;
+  }
+  return out;
+}
+
+// Solo Formula run at a start speed, throttle fixed, no steer and no brake. Returns the speed after the run.
+async function formulaCoast({ speedKmh, throttle, ticks }) {
+  const { engine, st } = await formulaStop.startFormula(0);
+  try {
+    const car = st.racers[st.playerIndex];
+    formulaStop.placeRacer(car, st.spline, formulaStop.kmhToMs(speedKmh));
+    const start = car.speedMs;
+    let peak = start;
+    for (let t = 0; t < ticks; t++) {
+      engine.setInput({ ...P308_NO_INPUT, throttle, seq: t });
+      engine.step(formulaStop.DT);
+      peak = Math.max(peak, car.speedMs);
+    }
+    return { start, peak, end: car.speedMs };
+  } finally {
+    engine.dispose();
+  }
+}
+
+test('P3-08 downforce and grip: downforce scales with speed squared and the grip limit rises with speed', () => {
+  const shared = load('packages/shared/src/index.ts');
+  const m = shared.FORMULA_VEHICLE.physicsTuning.massKg;
+  assert.equal(shared.formulaDownforceN(0), 0);
+  assert.ok(Math.abs(shared.formulaDownforceN(2 * 40) / shared.formulaDownforceN(40) - 4) < 1e-9, 'downforce is v squared');
+  const speeds = [0, 60, 120, 200].map(kmh => kmh / 3.6);
+  const limits = speeds.map(s => shared.formulaGripLimitMs2(s, m));
+  for (let i = 1; i < limits.length; i++) assert.ok(limits[i] > limits[i - 1], `grip limit rises from ${speeds[i - 1]} to ${speeds[i]} m/s`);
+  assert.equal(shared.formulaGripLoad(0, m), 1);
+  assert.ok(shared.formulaGripLoad(200 / 3.6, m) > shared.formulaGripLoad(60 / 3.6, m) && shared.formulaGripLoad(60 / 3.6, m) > 1);
+  // Estimate check from the comment in formulaGrip.ts: downforce at 300 km/h is about 1.7 x weight.
+  const ratio = shared.formulaDownforceN(300 / 3.6) / (m * shared.FORMULA_GRIP.gravityMs2);
+  assert.ok(ratio > 1.6 && ratio < 1.8, `downforce at 300 km/h is ${ratio.toFixed(2)} x weight`);
+});
+
+test('P3-08 stopping: player and AI stop within 5 cm of each other from 60, 120 and 200 km/h, two runs each', async () => {
+  const runs = [];
+  for (let run = 0; run < 2; run++) runs.push(await formulaStop.recordAll());
+  for (const { aiBrake } of runs) assert.equal(aiBrake, 1, 'AI brakes with the full command in Formula');
+  assert.deepEqual(runs[0].rows.map(r => r.speedKmh), formulaStop.START_SPEEDS_KMH);
+  for (let i = 0; i < formulaStop.START_SPEEDS_KMH.length; i++) {
+    const [a, b] = runs.map(r => r.rows[i]);
+    const label = `${a.speedKmh} km/h`;
+    assert.ok(a.player.stopped && a.ai.stopped, `${label}: both stop`);
+    assert.ok(Math.abs(a.player.stopDistanceM - a.ai.stopDistanceM) <= STOP_TOLERANCE_M,
+      `${label}: player ${a.player.stopDistanceM} m, AI ${a.ai.stopDistanceM} m`);
+    assert.equal(a.player.stopDistanceM, b.player.stopDistanceM, `${label}: player repeats between runs`);
+    assert.equal(a.ai.stopDistanceM, b.ai.stopDistanceM, `${label}: AI repeats between runs`);
+    for (const d of [10, 20, 30]) {
+      const diff = Math.abs(formulaStop.lateralAt(a.playerCorner.line, d) - formulaStop.lateralAt(a.aiCorner.line, d));
+      assert.ok(diff <= LINE_TOLERANCE_M, `${label}: cornering line at ${d} m differs by ${diff.toFixed(4)} m`);
+    }
+  }
+  const stops = runs[0].rows.map(r => r.player.stopDistanceM);
+  assert.ok(stops[0] < stops[1] && stops[1] < stops[2], `stopping distance grows with speed: ${stops}`);
+});
+
+test('P3-08 Arcade unchanged: all twelve Arcade traces match their pre-change SHA-256', async () => {
+  const hashes = await arcadeTraceHashes();
+  assert.deepEqual(Object.keys(hashes), Object.keys(ARCADE_TRACE_SHA256));
+  for (const key of Object.keys(ARCADE_TRACE_SHA256)) assert.equal(hashes[key], ARCADE_TRACE_SHA256[key], key);
+});
+
+test('P3-08 refused input: with throttle 0 the Formula car adds no speed, and throttle 1 does (control)', async () => {
+  for (const speedKmh of [60, 120, 200]) {
+    const { start, peak, end } = await formulaCoast({ speedKmh, throttle: 0, ticks: 240 });
+    assert.ok(peak <= start + 0.05, `${speedKmh} km/h: speed rose to ${peak.toFixed(3)} m/s from ${start.toFixed(3)}`);
+    assert.ok(end < start, `${speedKmh} km/h: the car slows without throttle`);
+  }
+  const driven = await formulaCoast({ speedKmh: 60, throttle: 1, ticks: 240 });
+  assert.ok(driven.end > driven.start + 1, 'throttle 1 accelerates, so the zero-throttle check is not trivially true');
+});
