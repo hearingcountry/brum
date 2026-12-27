@@ -136,7 +136,7 @@ class BrumApp {
       });
 
       this.menu.showLoading(75, 'Memuat kota 3D & pencahayaan...');
-      this.renderer.loadCircuit(state.circuit, state.spline, profile.selectedWeather);
+      this.renderer.loadCircuit(state.circuit, state.spline, profile.selectedWeather, state.mode);
       this.renderedMode = state.mode;
       this.renderer.setQuality(profile.settings.quality);
       this.handleResize();
@@ -184,7 +184,7 @@ class BrumApp {
       if (reqId !== this.previewReqSeq || this.mode !== 'menu') return;
 
       if (this.renderer.getLoadedCircuitId() !== circuitId || this.renderedMode !== mode) {
-        this.renderer.loadCircuit(state.circuit, state.spline, weatherId);
+        this.renderer.loadCircuit(state.circuit, state.spline, weatherId, state.mode);
         this.renderedMode = state.mode;
         this.renderer.setQuality(profile.settings.quality);
         this.handleResize();
@@ -283,7 +283,7 @@ class BrumApp {
       const state = this.engine.getState();
       if (state) {
         if (this.renderer.getLoadedCircuitId() !== circuitId || this.renderedMode !== mode) {
-          this.renderer.loadCircuit(state.circuit, state.spline, weatherId);
+          this.renderer.loadCircuit(state.circuit, state.spline, weatherId, state.mode);
           this.renderedMode = state.mode;
           this.renderer.setQuality(profile.settings.quality);
           this.handleResize();

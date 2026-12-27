@@ -2,7 +2,7 @@ import { shopGlass } from './shopGlass';
 import { canopyMaterial } from './canopy';
 import { addHiLandmarks } from './hiLandmarks';
 import * as THREE from 'three';
-import type { CircuitDef, CircuitId, TrackSpline } from '@brum/shared';
+import { formulaBrakeBoards, type CircuitDef, type CircuitId, type RaceMode, type TrackSpline } from '@brum/shared';
 import type { WorldTrackBuild } from '../../contracts';
 import { buildTrackRoadMesh, placeOnSpline } from './trackGeometry';
 import { createColonialFacadeTexture, createSkyscraperFacadeTexture, createSignTexture, createWetStreak, getGroundTexture, isSharedTexture } from '../materials/paperMaterials';
@@ -55,7 +55,7 @@ class Batch {
   }
 }
 
-export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): WorldTrackBuild {
+export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mode: RaceMode = 'arcade'): WorldTrackBuild {
   const root = new THREE.Group();
   const j = circuit.cityId === 'jakarta';
   const hi = circuit.id === 'jakarta-hi';
@@ -378,6 +378,16 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       placeOnSpline(marker,spline,s+18-distance,outside*8.25,1.45,Math.PI);
       if(!onRoad(marker,7.6)) root.add(marker);
     }
+  }
+  // Formula only (P3-09): calibrated boards before each corner entry, outside the Formula wall (8.8 m).
+  for (const board of formulaBrakeBoards(circuit.id, mode, spline)) {
+    const entry=spline.sample(board.cornerS), exit=spline.sample(board.cornerS+36);
+    const outside=entry.right.x*exit.tangent.x+entry.right.z*exit.tangent.z>0?-1:1;
+    const map=createSignTexture(String(board.distanceM),outside>0?'◀ ◀':'▶ ▶',{
+      style:'heritage',width:256,height:192,bg:'#ffda42',fg:'#111927'});
+    const marker=new THREE.Mesh(new THREE.PlaneGeometry(2.25,1.65),new THREE.MeshBasicMaterial({map}));
+    placeOnSpline(marker,spline,board.s,outside*9.6,1.45,Math.PI);
+    root.add(marker);
   }
   // Planter edges, low hedges and steel pedestrian fences.
   for(let i=0;i<count;i++){

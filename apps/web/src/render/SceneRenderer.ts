@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type {
   CircuitDef,
   CircuitId,
+  RaceMode,
   TrackSpline,
   Vec3,
   VehicleId,
@@ -427,6 +428,7 @@ export class SceneRenderer {
     circuit: CircuitDef,
     spline: TrackSpline,
     weatherId: WeatherId,
+    mode: RaceMode = 'arcade',
   ): void {
     this.clearDynamicEntities();
 
@@ -443,7 +445,7 @@ export class SceneRenderer {
     this.particles.reset();
     this.roadEffects.reset();
 
-    const builtTrack = buildGeographicCity(circuit, spline);
+    const builtTrack = buildGeographicCity(circuit, spline, mode);
     this.worldTrack = builtTrack;
     this.scene.add(builtTrack.root);
     this.roadDeckMesh = builtTrack.root.getObjectByName('track-road-deck') as THREE.Mesh | null;
