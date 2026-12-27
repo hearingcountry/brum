@@ -364,3 +364,22 @@ test('Relative analog steer: neutral inside the dead zone, signed, capped at 1',
   assert.equal(relativeSteer(96, 2000), 1); // radius caps at 96 px on wide screens
   assert.ok(Math.abs(relativeSteer(-500, 2000)) <= 1);
 });
+
+test('Wall contact check rejects empty, non-finite, no-Rapier and same-side results', () => {
+  const { checkWallContact } = require('../scripts/geo/wall-contact.cjs');
+  const row = (steer, nitro, travel = steer * 6) => ({ steer, nitro, rapier: true, racers: 1,
+    circuitId: 'formula-fiktif', vehicleId: 'lcgc-scbd', weatherId: 'dusk', ticks: 720,
+    countdownTicks: 162, racingTicks: 558, nonFiniteFrames: 0, contactFrames: 10, peakPenetrationM: 1.3,
+    startLateralM: -3.2, extremeDevM: travel, nitroActiveRaceMs: nitro ? 2017 : null });
+  const good = [row(-1, false), row(1, false), row(-1, true), row(1, true)];
+  assert.equal(checkWallContact(good).length, 4);
+  const edit = (i, patch) => good.map((r, j) => j === i ? { ...r, ...patch } : r);
+  assert.throws(() => checkWallContact([]), /no results/);
+  assert.throws(() => checkWallContact(edit(0, { rapier: false })), /without Rapier/);
+  assert.throws(() => checkWallContact(edit(1, { peakPenetrationM: NaN })), /non-finite/);
+  assert.throws(() => checkWallContact(edit(2, { nonFiniteFrames: 1 })), /non-finite/);
+  assert.throws(() => checkWallContact(good.slice(0, 3)), /missing/);
+  assert.throws(() => checkWallContact(edit(3, { extremeDevM: -6 })), /same side/);
+  assert.throws(() => checkWallContact(edit(0, { extremeDevM: 0.2 })), /did not move/);
+  assert.throws(() => checkWallContact(edit(3, { nitroActiveRaceMs: null })), /never activated/);
+});

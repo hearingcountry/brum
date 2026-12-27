@@ -5,7 +5,7 @@
 | Bagian | Kondisi |
 |---|---|
 | Permainan | Tujuh trek dengan aturan Arcade. Formula Fiktif sudah dapat dimainkan. Pemilih mode Formula belum tersedia. |
-| Prioritas | **Siap · [P3-01](docs/roadmap/P3.md#p3-01)**. Buat pengukuran benturan yang dapat dipakai ulang. |
+| Prioritas | **Siap · [P3-02](docs/roadmap/P3.md#p3-02)**. Definisikan muka dalam dinding dari sampel spline yang sama untuk renderer dan Rapier. |
 | Masalah terbuka | Sasis menembus bidang dinding hingga 1,77 m dalam audit. Nitro aktif dan pemicu rambu 100/50 m tidak bekerja di Formula Fiktif. |
 | Peta | [P4](docs/roadmap/P4.md) mencakup dua studi rute. Jalur penghubung belum diverifikasi. |
 | Infrastruktur | Rekor lokal. ID D1 masih contoh. Klasemen produksi belum diverifikasi. |
@@ -14,9 +14,29 @@
 
 1. Ikuti [panduan setup dan serah terima](docs/PANDUAN-DEVELOPER.md). Jalankan `pnpm roadmap`.
 2. Baca [audit mode](docs/AUDIT-MODE-BALAP.md) dan buka [P3](docs/roadmap/P3.md). Jalankan `node scripts/geo/audit-race.cjs`.
-3. Ambil P3-01. Perbarui status di tabel ini ketika mulai. Simpan bukti di riwayat, lalu pindahkan prioritas ke P3-02 setelah kriteria P3-01 terpenuhi.
+3. Ambil P3-02. P3-01 selesai dan tabel dua pengulangan ada di riwayat. Perbarui status di tabel ini ketika mulai dan simpan bukti di riwayat.
 
 ## Riwayat pekerjaan
+
+### 27 Desember 2026 · P3-01 · Pengukuran kontak dinding · Selesai
+
+- Tujuan dan batas pekerjaan — Memisahkan pengukuran kontak dinding dari audit peta dan mencatat empat kasus Formula Fiktif (setir −1 dan +1, nitro mati dan hidup) dalam dua pengulangan. Gameplay tidak diubah. Kontak dinding belum diperbaiki (P3-03).
+- Revisi awal dan cara reproduksi — Commit `a0e11fc`. `node scripts/geo/audit-race.cjs` dari akar repo dengan Rapier aktif, LCGC solo, senja, gas penuh, 720 langkah pada 60 Hz (162 langkah hitung mundur, 2,70 s, lalu 558 langkah balapan, 9,30 s). Nitro ditekan pada 2,000 s balap selama 0,3 s. Setir mulai pada 4,000 s balap. Hasilnya sama dengan [audit awal](docs/AUDIT-MODE-BALAP.md).
+- Perubahan dan berkas utama — `scripts/geo/wall-contact.cjs` (baru: pengukuran per kasus dan `checkWallContact`). `scripts/geo/audit-race.cjs` kini hanya memuat audit peta dan memanggil helper. `tests/regression.cjs` mendapat satu tes untuk penolakan dan pemeriksaan sisi. `docs/roadmap/P3.md` mencentang P3-01. `ROADMAP.md` disinkronkan.
+- Hasil sebelum → sesudah — Angka tidak berubah. Skrip lama dan baru sama-sama memberi frame kontak 354, 364, 152, 169 dan penetrasi maksimum 1,30, 1,27, 1,76, 1,77 m. Tabel dua pengulangan:
+
+| Setir | Nitro | Tekan nitro (s balap) | Aktif nitro (s balap) | Frame kontak run 1 / run 2 | Penetrasi maks run 1 / run 2 (m) | Simpangan terjauh dari start (m) |
+|---|---|---:|---:|---:|---:|---:|
+| −1 | mati | — | — | 354 / 354 | 1,30 / 1,30 | −5,45 |
+| −1 | hidup | 2,000 | 2,017 | 364 / 364 | 1,27 / 1,27 | −5,45 |
+| +1 | mati | — | — | 152 / 152 | 1,76 / 1,76 | +9,51 |
+| +1 | hidup | 2,000 | 2,017 | 169 / 169 | 1,77 / 1,77 | +7,62 |
+
+  Semua kasus mulai di lateral −3,20 m. Kedua pengulangan menghasilkan keluaran yang identik (`diff` kosong). Rapier aktif di keempat kasus. Penetrasi adalah estimasi geometri kotak sasis terhadap dinding Rapier, bukan kedalaman kontak dari solver.
+- Selisih antarkasus — Tanpa setir, mobil bergeser ke kiri sekitar 5 m dalam 3 s, dari lateral −3,2 m ke sekitar −8,2 m. Dinding kiri tersentuh sekitar 3,5 s, sebelum setir bekerja. Setir −1 menahan mobil di dinding kiri dengan yaw 17–24°, dan puncak 1,30 m terjadi pada 4,37 s saat yaw 24°. Setir +1 memutar roda ke dinding, lalu mobil berputar (yaw sampai sekitar −253° pada tahap awal). Puncak 1,76 m terjadi pada 6,37 s saat yaw 64° di dinding kiri, bukan kanan. Mobil sempat mencapai sisi kanan (lateral +6,2 m, sekitar 5,5 s) saat berputar. Penetrasi estimasi tumbuh mengikuti |sin yaw| relatif terhadap arah jalan, jadi selisih −1 dan +1 mencerminkan sudut mobil saat menempel di dinding. Nitro aktif 17 ms setelah ditekan dan mengubah puncak paling banyak 0,03 m. Nitro bukan penyebab kontak di sini. Penyebab pergeseran ke kiri saat setir nol belum diselidiki.
+- Pemeriksaan dan lingkungan — `npm test`: `ℹ tests 23`, `ℹ pass 23`, `ℹ fail 0` (22 tes lama dan 1 baru). `npm run typecheck` lulus untuk shared, web dan worker. `npm run build` lulus. Node v24.11.1 di Windows, pemeriksaan dijalankan di Node saja.
+- Belum diuji, risiko atau hambatan — Browser dan HP belum diuji, termasuk kamera, kontrol sentuh dan FPS. Pengukuran hanya untuk Formula Fiktif, LCGC, senja, dan satu posisi grid. Tes baru menguji logika penolakan dengan data sintetis, bukan fisika. Dua pengulangan dijalankan pada satu mesin.
+- Langkah berikutnya — P3-02. Gunakan tabel di atas sebagai dasar pembanding untuk P3-03.
 
 ### 27 Desember 2026 · Dokumentasi pengembang · Selesai
 
