@@ -391,13 +391,14 @@ test('Formula guardrail: Rapier wall and barrier panels come from the same splin
   const { barrierLateral, PANEL_DEPTH } = load('apps/web/src/render/tracks/trackside.ts');
   const circuit = shared.getCircuit('formula-fiktif');
   const spline = shared.getTrackSpline('formula-fiktif');
-  // Arcade keeps its legacy offsets: Rapier 0.8 m, controller 0.65 m, 480 wall vertices.
+  // Arcade keeps its legacy offsets: Rapier 0.8 m, controller 0.65 m, 480 wall vertices, whatever the yaw.
   for (const arcade of shared.CIRCUITS.filter(c => c.wallFaceInset === undefined)) {
     assert.equal(shared.guardrailInset(arcade), 0.8);
-    assert.equal(shared.centreLimitInset(arcade), 0.65);
+    assert.equal(shared.centreLimitInset(arcade, 1.9), 0.65);
     assert.equal(shared.guardrailSegments(arcade, 1000, 480), 480);
   }
-  assert.ok(Math.abs(shared.centreLimitInset(circuit) - 0.65) < 1e-9); // 0.8 face - 0.15 clearance
+  // Formula: the controller limit is the 0.8 m face minus the chassis reach at the current yaw (P3-03).
+  assert.ok(Math.abs(shared.centreLimitInset(circuit, 0.5) - 0.3) < 1e-9);
   const n = shared.guardrailSegments(circuit, spline.length, 480);
   assert.equal(n, Math.round(spline.length / shared.GUARDRAIL_STEP_M));
 
@@ -433,5 +434,163 @@ test('Formula guardrail: Rapier wall and barrier panels come from the same splin
     const last = (n - 1) * 6, first = 0;
     const seam = Math.hypot(walls[side][last] - walls[side][first], walls[side][last + 2] - walls[side][first + 2]);
     assert.ok(seam < shared.GUARDRAIL_STEP_M * 1.05, `side ${side} seam ${seam.toFixed(2)} m`);
+  }
+});
+
+// P3-03 · chassis clamp and wall contact. Formula Fiktif, LCGC solo unless a rival is asked for.
+const wall = require('../scripts/geo/wall-contact.cjs');
+const PENETRATION_TARGET_M = 0.05;
+const WALL_S = 150; // flat Formula straight, away from the finish line
+const TOUCH_M = -0.01; // a frame touches the wall when the overlap is within 1 cm of the face
+
+// Places the player on the spline. The yaw is aimed so a non-zero angle heads into the nearer wall.
+function placeOnSpline(car, spline, lateral, yawRel, speedMs) {
+  const smp = spline.sample(WALL_S);
+  const world = spline.worldPos(WALL_S, lateral, 0);
+  const velocityAt = rel => ({ x: Math.sin(smp.yaw + rel) * speedMs, y: 0, z: Math.cos(smp.yaw + rel) * speedMs });
+  let rel = yawRel * Math.PI / 180;
+  let vel = velocityAt(rel);
+  if (rel !== 0 && (vel.x * smp.right.x + vel.z * smp.right.z) * Math.sign(lateral) < 0) {
+    rel = -rel;
+    vel = velocityAt(rel);
+  }
+  car.splineS = WALL_S;
+  car.pos.x = world.x;
+  car.pos.z = world.z;
+  car.yaw = smp.yaw + rel;
+  car.vel = vel;
+  car.speedMs = speedMs;
+}
+
+// Keeps a rival 4 m to the track-centre side of the player, same speed and heading, so it is always nearby.
+function parkBeside(rival, car, spline) {
+  const { sample, lateralX } = spline.projectWorldToSpline(car.pos, car.splineS);
+  const side = lateralX < 0 ? 1 : -1;
+  rival.pos.x = car.pos.x + sample.right.x * 4 * side;
+  rival.pos.z = car.pos.z + sample.right.z * 4 * side;
+  rival.pos.y = car.pos.y;
+  rival.yaw = car.yaw;
+  rival.vel = { ...car.vel };
+  rival.speedMs = car.speedMs;
+  rival.splineS = car.splineS;
+}
+
+// One solo Formula race after the countdown. Returns per-frame overlap (geometric estimate), speed and rival gap.
+async function wallRun({ lateral, yawRel = 0, speedMs = 0, throttle = 0, steps = 240, rival = false, resetAt = -1 }) {
+  const shared = wall.load('packages/shared/src/index.ts');
+  const { RaceEngine } = wall.load('apps/web/src/engine/RaceEngine.ts');
+  const spline = shared.getTrackSpline(wall.CIRCUIT_ID);
+  const size = shared.getVehicle(wall.VEHICLE_ID).physicsTuning.chassisSize;
+  const face = shared.guardrailInset(shared.getCircuit(wall.CIRCUIT_ID));
+  const input = (seq, extra = {}) => ({ throttle, brake: 0, steer: 0, nitroHeld: false, nitroJustPressed: false,
+    hopHeld: false, hopJustPressed: false, driftBoostJustPressed: false, itemJustPressed: false, itemBackward: false,
+    resetJustPressed: false, spin360JustPressed: false, airPitch: 0, airRoll: 0, seq, ...extra });
+  const engine = new RaceEngine();
+  try {
+    await engine.startRace({ circuitId: wall.CIRCUIT_ID, vehicleId: wall.VEHICLE_ID, aiCount: rival ? 1 : 0, weatherId: wall.WEATHER_ID });
+    const st = engine.getState();
+    for (let t = 0; st.phase !== 'racing'; t++) {
+      assert.ok(t < 400, 'countdown did not end');
+      engine.setInput(input(t));
+      engine.step(wall.DT);
+    }
+    const car = st.racers[st.playerIndex];
+    const rivalCar = rival ? st.racers.find(r => r !== car) : null;
+    placeOnSpline(car, spline, lateral, yawRel, speedMs);
+    const trace = [];
+    for (let t = 0; t < steps; t++) {
+      if (rivalCar) parkBeside(rivalCar, car, spline);
+      engine.setInput(input(1000 + t, { resetJustPressed: t === resetAt }));
+      engine.step(wall.DT);
+      const { sample, lateralX } = spline.projectWorldToSpline(car.pos, car.splineS);
+      trace.push({
+        overlap: wall.wallOverlap(lateralX, sample, car.yaw, size, face),
+        lateral: lateralX,
+        speed: car.speedMs,
+        rivalGap: rivalCar ? Math.hypot(rivalCar.pos.x - car.pos.x, rivalCar.pos.z - car.pos.z) : null,
+      });
+    }
+    return trace;
+  } finally {
+    engine.dispose();
+  }
+}
+
+// Penetration stays under the target, the wall was really touched, and nothing rose above the start speed.
+function assertWallTrace(trace, speed0, label) {
+  assert.ok(trace.every(f => Number.isFinite(f.overlap) && Number.isFinite(f.speed)), `${label}: non-finite frame`);
+  const peak = Math.max(...trace.map(f => f.overlap));
+  assert.ok(peak <= PENETRATION_TARGET_M, `${label}: peak penetration ${peak.toFixed(4)} m`);
+  assert.ok(trace.some(f => f.overlap >= TOUCH_M), `${label}: the wall was never touched`);
+  const top = Math.max(...trace.map(f => f.speed));
+  assert.ok(top <= speed0 + 0.05, `${label}: speed rose to ${top.toFixed(2)} m/s from ${speed0} without throttle`);
+}
+
+test('Formula chassis clamp: the four P3-01 scenarios keep peak penetration under 5 cm', async () => {
+  const results = [];
+  for (const wallCase of wall.WALL_CASES) results.push(await wall.measureWallContact(wallCase));
+  wall.checkWallContact(results);
+  for (const r of results) {
+    assert.ok(r.peakPenetrationM <= PENETRATION_TARGET_M,
+      `steer ${r.steer}, nitro ${r.nitro ? 'on' : 'off'}: peak ${r.peakPenetrationM} m`);
+  }
+});
+
+test('Formula chassis clamp: the Rapier collider reaches exactly the support the controller clamps to', async () => {
+  const shared = wall.load('packages/shared/src/index.ts');
+  const { RapierWorld } = wall.load('apps/web/src/engine/RapierWorld.ts');
+  const size = shared.getVehicle(wall.VEHICLE_ID).physicsTuning.chassisSize;
+  const spline = shared.getTrackSpline(wall.CIRCUIT_ID);
+  const rw = new RapierWorld();
+  assert.equal(await rw.init(), true);
+  rw.buildTrack(shared.getCircuit(wall.CIRCUIT_ID), spline);
+  try {
+    for (const s of [60, 1500]) { // two track headings, so the wall normal is not always the world axis
+      const smp = spline.sample(s);
+      for (let deg = -180; deg <= 180; deg += 7.5) {
+        const yaw = smp.yaw + deg * Math.PI / 180;
+        rw.createChassisBody('probe', { x: 0, y: 0, z: 0 }, yaw, size, 900);
+        const { collider, body } = rw.chassisMap.get('probe');
+        // Read Rapier's own shape and body rotation (rotation about Y only).
+        const theta = 2 * Math.atan2(body.rotation().y, body.rotation().w);
+        const xAxis = [Math.cos(theta), -Math.sin(theta)];
+        const zAxis = [Math.sin(theta), Math.cos(theta)];
+        const normal = [smp.right.x, smp.right.z];
+        const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+        const { halfExtents, borderRadius } = collider.shape;
+        const reach = Math.abs(dot(xAxis, normal)) * halfExtents.x + Math.abs(dot(zAxis, normal)) * halfExtents.z + borderRadius;
+        const clamp = shared.chassisLateralSupport(size, yaw - smp.yaw);
+        assert.ok(Math.abs(reach - clamp) < 1e-6, `s ${s} yaw ${deg}°: collider ${reach} vs clamp ${clamp}`);
+        rw.clearChassisBodies();
+      }
+    }
+  } finally {
+    rw.disposeTrack();
+  }
+});
+
+test('Formula chassis clamp: parallel friction, frontal and oblique impacts add no speed without throttle', async () => {
+  for (const side of [-1, 1]) {
+    const name = label => `${label} (${side < 0 ? 'left' : 'right'})`;
+    assertWallTrace(await wallRun({ lateral: side * 7.9, yawRel: 2, speedMs: 30 }), 30, name('parallel friction'));
+    assertWallTrace(await wallRun({ lateral: side * 7.9, yawRel: 90, speedMs: 25 }), 25, name('frontal impact'));
+    assertWallTrace(await wallRun({ lateral: side * 7.9, yawRel: 35, speedMs: 30 }), 30, name('oblique impact'));
+  }
+});
+
+test('Formula chassis clamp: a reset beside the wall returns to the centreline with no overlap', async () => {
+  for (const side of [-1, 1]) {
+    const trace = await wallRun({ lateral: side * 7.9, speedMs: 30, throttle: 1, steps: 120, resetAt: 60 });
+    assert.ok(trace.every(f => f.overlap <= PENETRATION_TARGET_M), 'overlap before or after reset');
+    assert.ok(Math.abs(trace[61].lateral) < 0.5, `lateral after reset ${trace[61].lateral.toFixed(3)} m`);
+    assert.ok(trace[61].speed < 15, `speed after reset ${trace[61].speed.toFixed(2)} m/s`);
+  }
+});
+
+test('Formula chassis clamp: a rival 4 m away on the wall side adds no penetration or speed', async () => {
+  for (const side of [-1, 1]) {
+    const trace = await wallRun({ lateral: side * 7.9, yawRel: 3, speedMs: 30, rival: true });
+    assert.ok(trace.every(f => f.rivalGap <= 4.5), 'rival left the 4.5 m radius');
+    assertWallTrace(trace, 30, `rival within 4.5 m (${side < 0 ? 'left' : 'right'})`);
   }
 });

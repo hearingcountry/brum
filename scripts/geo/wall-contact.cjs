@@ -15,6 +15,14 @@ function load(entry) {
   return loaded.get(entry);
 }
 
+// Geometric overlap of the chassis box past the guardrail face, metres. The support formula is the one the
+// controller clamps to (shared chassisLateralSupport), so the clamp and this estimate agree by construction.
+// Tests check the Rapier collider separately. This is not the solver's contact depth.
+function wallOverlap(lateralX, sample, yaw, size, face) {
+  const { chassisLateralSupport } = load('packages/shared/src/index.ts');
+  return Math.abs(lateralX) + chassisLateralSupport(size, yaw - sample.yaw) - (sample.halfWidth + face);
+}
+
 const CIRCUIT_ID = 'formula-fiktif', VEHICLE_ID = 'lcgc-scbd', WEATHER_ID = 'dusk';
 const TICKS = 720, DT = 1 / 60; // 12 s at 60 Hz, including the countdown
 const NITRO_PRESS_MS = [2000, 2300]; // race clock, 0.3 s hold
@@ -62,11 +70,7 @@ async function measureWallContact({ steer, nitro }) {
       if (car.nitroMode !== 'none' && out.nitroActiveRaceMs === null) out.nitroActiveRaceMs = Math.round(state.raceTimeMs);
       const { sample, lateralX } = spline.projectWorldToSpline(car.pos, car.splineS);
       if (out.startLateralM === null) out.startLateralM = lateralX;
-      // Horizontal support of the rounded Rapier box against a local wall plane.
-      const angle = car.yaw - sample.yaw;
-      const extent = (Math.max(0.55, size.x * 0.45) - 0.16) * Math.abs(Math.cos(angle))
-        + (Math.max(0.95, size.z * 0.45) - 0.16) * Math.abs(Math.sin(angle)) + 0.16;
-      const overlap = Math.abs(lateralX) + extent - (sample.halfWidth + face);
+      const overlap = wallOverlap(lateralX, sample, car.yaw, size, face);
       if (!Number.isFinite(overlap) || !Number.isFinite(lateralX)) { out.nonFiniteFrames++; continue; }
       out.peakPenetrationM = Math.max(out.peakPenetrationM, overlap);
       if (overlap > CONTACT_EPS_M) out.contactFrames++;
@@ -110,4 +114,4 @@ function checkWallContact(results) {
   return results;
 }
 
-module.exports = { load, measureWallContact, checkWallContact, WALL_CASES, CIRCUIT_ID, VEHICLE_ID, WEATHER_ID, TICKS, DT };
+module.exports = { load, measureWallContact, checkWallContact, wallOverlap, WALL_CASES, CIRCUIT_ID, VEHICLE_ID, WEATHER_ID, TICKS, DT };

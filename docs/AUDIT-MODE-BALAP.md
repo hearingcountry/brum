@@ -43,3 +43,7 @@ Ambil ekstrak OSM yang mencakup koridor kosong. Pilih bagian khas dari tiap loop
 ## Catatan 27 Desember 2026 · P3-02
 
 Untuk Formula Fiktif, panel pembatas kini berada di muka dalam dinding Rapier (8,80 m), bukan di 9,38 m. Dinding fisik dan panel memakai titik yang sama tiap 4 m. Batas pengendali tetap 8,65 m, jadi penetrasi di atas tidak berubah (1,30; 1,27; 1,76; 1,77 m). Arcade tidak berubah. Rincian dan batas uji ada di [progres](../PROGRESS.md).
+
+## Catatan 27 Desember 2026 · P3-03
+
+Batas pusat pengendali Formula kini memakai dukungan sasis pada yaw saat klem (`chassisLateralSupport` di `packages/shared`), sama dengan rumus pengukuran. Penetrasi di keempat kasus turun dari 1,27 sampai 1,77 m menjadi 0 sampai 0,0003 m. Tabel di atas tetap menunjukkan kondisi sebelum P3-03 (`13351eb`). Rincian dan angka mentah ada di [progres](../PROGRESS.md). Pengukuran adalah estimasi geometri dan belum diuji di browser.
