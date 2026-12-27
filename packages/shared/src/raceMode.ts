@@ -1,4 +1,5 @@
-import type { CircuitDef, CircuitId, VehicleInput } from './types.js';
+import type { CircuitDef, CircuitId, VehicleId, VehicleInput } from './types.js';
+import { FORMULA_VEHICLE } from './vehicles.js';
 
 /** Race rules. Kept apart from circuit IDs: any circuit can be raced in either mode where the policy below allows it. */
 export const RACE_MODES = ['arcade', 'formula'] as const;
@@ -47,6 +48,16 @@ export function modesForCircuit(circuitId: CircuitId): RaceMode[] {
 /** Menu helper: keeps the requested mode when the circuit offers it, otherwise Arcade. Never throws. */
 export function availableMode(requested: RaceMode, circuitId: CircuitId): RaceMode {
   return modesForCircuit(circuitId).includes(requested) ? requested : 'arcade';
+}
+
+/**
+ * Vehicle a race runs. Formula runs the open-wheel car for every racer, whatever was asked for. Arcade refuses
+ * that car, so it can never reach an Arcade garage pick or AI roster.
+ */
+export function vehicleForMode(mode: RaceMode, requested: VehicleId): VehicleId {
+  if (mode === 'formula') return FORMULA_VEHICLE.id;
+  if (requested === FORMULA_VEHICLE.id) throw new Error(`Vehicle ${requested} is only raced in Formula`);
+  return requested;
 }
 
 /** Which player controls the UI shows. Derived from the same table as the input filter, so hidden means refused. */

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { VEHICLES_BY_ID, type VehicleId, type VehicleSimState } from '@brum/shared';
+import { FORMULA_BODY, FORMULA_WHEELS, VEHICLES_BY_ID, type VehicleId, type VehicleSimState } from '@brum/shared';
 import { createPaperMaterial } from '../materials/paperMaterials';
 
 export interface VehicleVisualRig {
@@ -1593,6 +1593,55 @@ function buildLcgcScbd(
   }
 }
 
+/** Open-wheel Formula car. Exposed tyres sit at the track faces the wall clamp covers (see FORMULA_WHEELS). */
+function buildFormulaOpenWheel(
+  ctx: BuildCtx,
+  bodyGroup: THREE.Group,
+  wheels: THREE.Object3D[],
+  refs: VehicleInternalRefs,
+): void {
+  const redMat = makePaintMat(ctx, '#E10600', { roughness: 0.3, metalness: 0.2 });
+  const whiteMat = makePaintMat(ctx, '#F5F5F5', { roughness: 0.3, metalness: 0.2 });
+  const carbonMat = makeTrimMat(ctx, '#15151A', 0.6);
+  const p = partsOf(bodyGroup);
+  const { tubFrontM, tubBackM, tubTopM, tubHalfWidthM, noseTipM, haloFrontM, haloBackM, haloTopM, haloHalfWidthM } = FORMULA_BODY;
+  const tubLen = tubFrontM - tubBackM;
+
+  // Monocoque tub, sidepods and a pointed nose
+  p.box(redMat, tubHalfWidthM * 2, tubTopM - 0.12, tubLen, 0, (tubTopM + 0.12) / 2, (tubFrontM + tubBackM) / 2);
+  for (const s of [-1, 1]) p.box(redMat, 0.42, 0.22, 1.6, s * 0.42, 0.22, -0.5);
+  p.box(redMat, 0.36, FORMULA_BODY.noseTopM - 0.1, noseTipM - tubFrontM, 0, (FORMULA_BODY.noseTopM + 0.1) / 2, (noseTipM + tubFrontM) / 2);
+  p.box(whiteMat, 0.2, 0.05, 0.9, 0, tubTopM + 0.02, 0.2);
+
+  // Halo: front bar and two uprights to the tub
+  p.box(carbonMat, haloHalfWidthM * 2, 0.05, 0.05, 0, haloTopM, haloFrontM);
+  for (const s of [-1, 1]) p.rod(carbonMat, 0.022, [s * haloHalfWidthM, haloTopM, haloFrontM], [s * haloHalfWidthM, tubTopM, haloBackM]);
+
+  // Front wing with endplates, rear wing on two uprights
+  p.box(carbonMat, 1.8, 0.04, 0.2, 0, FORMULA_BODY.frontWingTopM - 0.02, noseTipM - 0.1);
+  for (const s of [-1, 1]) {
+    p.box(redMat, 0.02, 0.2, 0.22, s * 0.9, 0.1, noseTipM - 0.1);
+    p.box(carbonMat, 1.0, 0.03, 0.3, 0, FORMULA_BODY.rearWingTopM - 0.015, -2.6);
+    p.rod(carbonMat, 0.02, [s * 0.1, 0.4, -1.9], [s * 0.1, FORMULA_BODY.rearWingTopM - 0.03, -2.45]);
+  }
+
+  // Four exposed wheels, positions and sizes from FORMULA_WHEELS
+  const { frontTrackM, rearTrackM, wheelbaseM, front, rear } = FORMULA_WHEELS;
+  for (const [track, z, tyre, isFront] of [
+    [frontTrackM, wheelbaseM / 2, front, true],
+    [rearTrackM, -wheelbaseM / 2, rear, false],
+  ] as const) {
+    for (const s of [-1, 1]) {
+      const w = buildWheel(ctx, tyre.radiusM, tyre.widthM, '#cfd6e2', '#FFD60A');
+      w.pivot.position.set(s * track / 2, tyre.radiusM, z);
+      bodyGroup.add(w.pivot);
+      if (isFront) refs.frontSteerPivots.push(w.pivot);
+      wheels.push(w.spinGroup);
+      refs.driftRims.push(w.driftRimMat);
+    }
+  }
+}
+
 function buildSoundHoreg(
   ctx: BuildCtx,
   bodyGroup: THREE.Group,
@@ -1813,6 +1862,9 @@ export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
       break;
     case 'sound-horeg':
       buildSoundHoreg(ctx, bodyGroup, wheels, refs);
+      break;
+    case 'formula-openwheel':
+      buildFormulaOpenWheel(ctx, bodyGroup, wheels, refs);
       break;
   }
 

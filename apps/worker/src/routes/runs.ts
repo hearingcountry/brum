@@ -3,6 +3,7 @@ import {
   CIRCUITS_BY_ID,
   VEHICLES_BY_ID,
   computeRaceRewards,
+  isArcadeVehicleId,
   getCircuit, eventCircuit,
   validateTimeTrialRun,
   type CircuitId,
@@ -79,10 +80,6 @@ interface CityWarRow {
 
 function isCircuitId(value: unknown): value is CircuitId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(CIRCUITS_BY_ID, value);
-}
-
-function isVehicleId(value: unknown): value is VehicleId {
-  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(VEHICLES_BY_ID, value);
 }
 
 function isWeatherId(value: unknown): value is WeatherId {
@@ -174,7 +171,7 @@ runsRoutes.post('/start', async (c) => {
       400,
     );
   }
-  if (!isVehicleId(body.vehicleId)) {
+  if (!isArcadeVehicleId(body.vehicleId)) {
     return c.json(
       { ok: false, error: 'INVALID_VEHICLE', message: 'Unknown vehicleId.' },
       400,
@@ -255,7 +252,7 @@ runsRoutes.post('/finish', async (c) => {
   if (!isCircuitId(body.circuitId)) {
     return c.json({ ok: false, error: 'INVALID_CIRCUIT', message: 'Unknown circuitId.' }, 400);
   }
-  if (!isVehicleId(body.vehicleId)) {
+  if (!isArcadeVehicleId(body.vehicleId)) {
     return c.json({ ok: false, error: 'INVALID_VEHICLE', message: 'Unknown vehicleId.' }, 400);
   }
 

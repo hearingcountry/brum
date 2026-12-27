@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getVehicle } from '@brum/shared';
 import type { CameraMode, RaceRuntimeState } from '../contracts';
 
 const CAMERA_CYCLE: readonly CameraMode[] = ['chase', 'far', 'bumper', 'cinematic'];
@@ -289,10 +290,12 @@ export class CameraRig {
         ahead.tangent.x * this.right.x + ahead.tangent.z * this.right.z, -.65, .65);
       if (this.mode === 'bumper') {
         targetFov += 4;
+        // Arcade keeps 1.4 m ahead and 1.25 m up. A car with cockpitEye sets its own eye, inside its body.
+        const eye = getVehicle(player.vehicleId).cockpitEye ?? { forwardM: 1.4, heightM: 1.25 };
         this.desiredPos
           .copy(this.playerPos)
-          .addScaledVector(this.forward, 1.4);
-        this.desiredPos.y += 1.25;
+          .addScaledVector(this.forward, eye.forwardM);
+        this.desiredPos.y += eye.heightM;
         this.desiredLook
           .copy(this.playerPos)
           .addScaledVector(this.forward, 28)

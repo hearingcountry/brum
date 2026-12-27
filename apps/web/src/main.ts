@@ -1,6 +1,6 @@
 import './styles/brum.css';
 import { resolvePedals } from './engine/Pedals';
-import { getCircuit, type CircuitId, type RaceMode, type VehicleId, type VehicleInput, type WeatherId } from '@brum/shared';
+import { getCircuit, vehicleForMode, type CircuitId, type RaceMode, type VehicleId, type VehicleInput, type WeatherId } from '@brum/shared';
 import type { RaceRuntimeState } from './contracts';
 import { AudioEngine } from './audio/AudioEngine';
 import { RaceEngine } from './engine/RaceEngine';
@@ -162,6 +162,7 @@ class BrumApp {
     mode: RaceMode,
   ): Promise<void> {
     const reqId = ++this.previewReqSeq;
+    vehicleId = vehicleForMode(mode, vehicleId); // ghost, audio and records read the car the race runs
     if (mode !== this.activeMode) this.clearInputState();
     this.activeCircuitId = circuitId;
     this.activeVehicleId = vehicleId;
@@ -209,6 +210,7 @@ class BrumApp {
     this.startingRace = true;
 
     try {
+      vehicleId = vehicleForMode(mode, vehicleId); // ghost, audio and records read the car the race runs
       this.audio.unlock();
       this.audio.stopMusic();
       this.audio.setPaused(false);

@@ -1,8 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   CIRCUITS_BY_ID,
-  VEHICLES_BY_ID,
   getCircuit,
+  isArcadeVehicleId,
   type CircuitId,
   type VehicleId,
   type WeatherId,
@@ -62,10 +62,6 @@ interface QueueRow extends Record<string, SqlStorageValue> {
 
 function isCircuitId(value: unknown): value is CircuitId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(CIRCUITS_BY_ID, value);
-}
-
-function isVehicleId(value: unknown): value is VehicleId {
-  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(VEHICLES_BY_ID, value);
 }
 
 function isWeatherId(value: unknown): value is WeatherId {
@@ -150,7 +146,7 @@ export class MatchmakerDO extends DurableObject<Env> {
 
     const circuitId: CircuitId = isCircuitId(input.circuitId) ? input.circuitId : 'jakarta-scbd';
     const circuit = getCircuit(circuitId);
-    const vehicleId: VehicleId = isVehicleId(input.vehicleId) ? input.vehicleId : 'bajaj-turbo';
+    const vehicleId: VehicleId = isArcadeVehicleId(input.vehicleId) ? input.vehicleId : 'bajaj-turbo';
     const weatherId: WeatherId = isWeatherId(input.weatherId)
       ? input.weatherId
       : circuit.defaultWeather;

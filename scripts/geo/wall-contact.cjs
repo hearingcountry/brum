@@ -18,9 +18,9 @@ function load(entry) {
 // Geometric overlap of the chassis box past the guardrail face, metres. The support formula is the one the
 // controller clamps to (shared chassisLateralSupport), so the clamp and this estimate agree by construction.
 // Tests check the Rapier collider separately. This is not the solver's contact depth.
-function wallOverlap(lateralX, sample, yaw, size, face) {
+function wallOverlap(lateralX, sample, yaw, size, face, colliderHalf) {
   const { chassisLateralSupport } = load('packages/shared/src/index.ts');
-  return Math.abs(lateralX) + chassisLateralSupport(size, yaw - sample.yaw) - (sample.halfWidth + face);
+  return Math.abs(lateralX) + chassisLateralSupport(size, yaw - sample.yaw, colliderHalf) - (sample.halfWidth + face);
 }
 
 const CIRCUIT_ID = 'formula-fiktif', VEHICLE_ID = 'lcgc-scbd', WEATHER_ID = 'dusk';
@@ -33,18 +33,18 @@ const WALL_CASES = [-1, 1].flatMap(steer => [false, true].map(nitro => ({ steer,
 
 // Geometric overlap of the rounded chassis box against the wall plane at halfWidth + guardrailInset (the Rapier wall).
 // This is an estimate from the box footprint, not the solver's contact depth.
-async function measureWallContact({ steer, nitro }) {
+async function measureWallContact({ steer, nitro, vehicleId = VEHICLE_ID, mode = 'arcade' }) {
   const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
   const { getTrackSpline, getVehicle, getCircuit, guardrailInset } = load('packages/shared/src/index.ts');
   const spline = getTrackSpline(CIRCUIT_ID);
   const face = guardrailInset(getCircuit(CIRCUIT_ID));
-  const size = getVehicle(VEHICLE_ID).physicsTuning.chassisSize;
+  const { chassisSize: size, colliderHalf } = getVehicle(vehicleId).physicsTuning;
   const engine = new RaceEngine();
   try {
-    await engine.startRace({ circuitId: CIRCUIT_ID, vehicleId: VEHICLE_ID, aiCount: 0, weatherId: WEATHER_ID });
+    await engine.startRace({ circuitId: CIRCUIT_ID, vehicleId, mode, aiCount: 0, weatherId: WEATHER_ID });
     const state = engine.getState();
     const out = {
-      steer, nitro, circuitId: CIRCUIT_ID, vehicleId: VEHICLE_ID, weatherId: WEATHER_ID,
+      steer, nitro, circuitId: CIRCUIT_ID, vehicleId, mode, weatherId: WEATHER_ID,
       input: { throttle: 1, brake: 0, steerFromRaceMs: STEER_FROM_MS, nitroPressRaceMs: NITRO_PRESS_MS[0] },
       rapier: engine.rapierWorld.isReady(), racers: state.racers.length, ticks: TICKS,
       countdownTicks: 0, racingTicks: 0, raceEndMs: 0,
@@ -70,7 +70,7 @@ async function measureWallContact({ steer, nitro }) {
       if (car.nitroMode !== 'none' && out.nitroActiveRaceMs === null) out.nitroActiveRaceMs = Math.round(state.raceTimeMs);
       const { sample, lateralX } = spline.projectWorldToSpline(car.pos, car.splineS);
       if (out.startLateralM === null) out.startLateralM = lateralX;
-      const overlap = wallOverlap(lateralX, sample, car.yaw, size, face);
+      const overlap = wallOverlap(lateralX, sample, car.yaw, size, face, colliderHalf);
       if (!Number.isFinite(overlap) || !Number.isFinite(lateralX)) { out.nonFiniteFrames++; continue; }
       out.peakPenetrationM = Math.max(out.peakPenetrationM, overlap);
       if (overlap > CONTACT_EPS_M) out.contactFrames++;
@@ -84,14 +84,14 @@ async function measureWallContact({ steer, nitro }) {
 }
 
 // Throws on results that cannot support a wall-contact claim. Returns the results when they pass.
-function checkWallContact(results) {
+function checkWallContact(results, { vehicleId = VEHICLE_ID, nitroStates = [false, true] } = {}) {
   const fail = msg => { throw new Error('Wall contact check: ' + msg); };
   if (!Array.isArray(results) || results.length === 0) fail('no results');
   for (const r of results) {
     const id = `steer ${r.steer}, nitro ${r.nitro ? 'on' : 'off'}`;
     if (r.rapier !== true) fail(id + ' ran without Rapier');
     if (r.racers !== 1) fail(id + ' is not a solo race');
-    if (r.circuitId !== CIRCUIT_ID || r.vehicleId !== VEHICLE_ID || r.weatherId !== WEATHER_ID || r.ticks !== TICKS)
+    if (r.circuitId !== CIRCUIT_ID || r.vehicleId !== vehicleId || r.weatherId !== WEATHER_ID || r.ticks !== TICKS)
       fail(id + ' has a different setup');
     if (r.countdownTicks + r.racingTicks !== TICKS || r.countdownTicks === 0 || r.racingTicks === 0)
       fail(id + ' has no countdown or no racing frames');
@@ -102,7 +102,7 @@ function checkWallContact(results) {
     if (r.nitro && r.nitroActiveRaceMs === null) fail(id + ' never activated nitro, so the input did not apply');
     if (!r.nitro && r.nitroActiveRaceMs !== null) fail(id + ' activated nitro without input');
   }
-  for (const nitro of [false, true]) {
+  for (const nitro of nitroStates) {
     const neg = results.find(r => r.steer === -1 && r.nitro === nitro);
     const pos = results.find(r => r.steer === 1 && r.nitro === nitro);
     if (!neg || !pos) fail(`steer pair for nitro ${nitro ? 'on' : 'off'} is missing`);

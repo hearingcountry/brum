@@ -7,6 +7,7 @@ import {
   getTrackSpline,
   getVehicle,
   resolveRaceMode,
+  vehicleForMode,
   type CircuitDef,
   type CombatEvent,
   type GhostFrame,
@@ -111,6 +112,7 @@ export class RaceEngine {
     }
 
     const mode = resolveRaceMode(options.mode, options.circuitId);
+    options = { ...options, vehicleId: vehicleForMode(mode, options.vehicleId) };
     const circuit = circuitForMode(getCircuit(options.circuitId), mode);
     const spline = getTrackSpline(options.circuitId);
     const totalLaps = Math.max(1, Math.min(5, options.laps ?? circuit.laps));
@@ -130,10 +132,10 @@ export class RaceEngine {
       }
 
       const currPlayer = st.racers[st.playerIndex];
-      const desiredTotalRacers = Math.min(VEHICLES.length, aiCount + 1);
+      const desiredTotalRacers = mode === 'formula' ? aiCount + 1 : Math.min(VEHICLES.length, aiCount + 1);
       if (!currPlayer || currPlayer.vehicleId !== options.vehicleId || st.racers.length !== desiredTotalRacers) {
         this.rapierWorld.clearChassisBodies();
-        const { racers, playerSlot } = this.spawnGridRacers(options, circuit, spline, aiCount);
+        const { racers, playerSlot } = this.spawnGridRacers(options, circuit, spline, aiCount, mode);
         st.racers = racers;
         st.playerIndex = playerSlot;
       }
@@ -192,6 +194,7 @@ export class RaceEngine {
     }
 
     const mode = resolveRaceMode(options.mode, options.circuitId);
+    options = { ...options, vehicleId: vehicleForMode(mode, options.vehicleId) };
     const circuit = circuitForMode(getCircuit(options.circuitId), mode);
     const spline = getTrackSpline(options.circuitId);
     const totalLaps = Math.max(1, Math.min(5, options.laps ?? circuit.laps));
@@ -213,7 +216,7 @@ export class RaceEngine {
     // Build fresh Rapier world & static track/guardrail colliders
     this.rapierWorld.buildTrack(circuit, spline);
 
-    const { racers, playerSlot } = this.spawnGridRacers(options, circuit, spline, aiCount);
+    const { racers, playerSlot } = this.spawnGridRacers(options, circuit, spline, aiCount, mode);
 
     // Reset subsystems
     this.combatSystem.reset(circuit, spline);
@@ -270,8 +273,13 @@ export class RaceEngine {
     circuit: CircuitDef,
     spline: TrackSpline,
     aiCount: number,
+    mode: RaceMode,
   ): { racers: VehicleSimState[]; playerSlot: number } {
-    const rivalDefs = VEHICLES.filter((v) => v.id !== options.vehicleId).slice(0, aiCount);
+    // Formula: every rival is the same open-wheel car, so ids are numbered and names come from the Arcade roster.
+    const formula = mode === 'formula';
+    const rivalDefs = formula
+      ? Array.from({ length: aiCount }, () => getVehicle(options.vehicleId))
+      : VEHICLES.filter((v) => v.id !== options.vehicleId).slice(0, aiCount);
     const totalRacers = rivalDefs.length + 1;
     // Place player at staggered slot 2: rivals visible ahead & beside with a clear showroom street view!
     const playerSlot = Math.min(2, totalRacers - 1);
@@ -282,9 +290,11 @@ export class RaceEngine {
     let rivalCursor = 0;
     for (let slot = 0; slot < totalRacers; slot++) {
       const isPlayer = slot === playerSlot;
-      const vDef = isPlayer ? getVehicle(options.vehicleId) : rivalDefs[rivalCursor++]!;
-      const id = isPlayer ? 'player' : `ai-${vDef.id}`;
-      const displayName = isPlayer ? vDef.shortName : vDef.driverName;
+      const vDef = isPlayer ? getVehicle(options.vehicleId) : rivalDefs[rivalCursor]!;
+      const rivalName = formula ? VEHICLES[rivalCursor % VEHICLES.length]!.driverName : vDef.driverName;
+      if (!isPlayer) rivalCursor++;
+      const id = isPlayer ? 'player' : formula ? `ai-${vDef.id}-${slot}` : `ai-${vDef.id}`;
+      const displayName = isPlayer ? vDef.shortName : rivalName;
 
       const { state: vState, aux } = createInitialVehicleState({
         id,
@@ -305,6 +315,7 @@ export class RaceEngine {
         vState.yaw,
         vDef.physicsTuning.chassisSize,
         vDef.physicsTuning.massKg,
+        vDef.physicsTuning.colliderHalf,
       );
     }
 

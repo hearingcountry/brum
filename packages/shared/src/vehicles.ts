@@ -239,6 +239,66 @@ export const VEHICLES: readonly VehicleDef[] = [
   },
 ];
 
+/**
+ * Open-wheel Formula car. Figures are estimates from typical open-wheel dimensions, not from a model file:
+ * overall width 2.0 m with tyres, length 5.6 m, height 0.95 m, wheelbase 3.6 m. Tyre faces reach ±0.985 m.
+ * Mass 768 kg is the 2026 F1 minimum with driver, from memory and not checked online. Stats only feed the
+ * placeholder tuning; grip and aero stay as derived until P3-08.
+ */
+export const FORMULA_WHEELS = {
+  frontTrackM: 1.6,
+  rearTrackM: 1.5,
+  wheelbaseM: 3.6,
+  front: { radiusM: 0.335, widthM: 0.365 },
+  rear: { radiusM: 0.36, widthM: 0.47 },
+} as const;
+
+/** Body heights and reaches, metres from the car origin (z forward, y up). Used by the mesh, cockpit and tests. */
+export const FORMULA_BODY = {
+  noseTipM: 2.8,
+  tubFrontM: 1.2,
+  tubBackM: -1.0,
+  tubTopM: 0.55,
+  tubHalfWidthM: 0.25,
+  noseTopM: 0.3,
+  frontWingTopM: 0.12,
+  haloFrontM: 0.42,
+  haloBackM: -0.2,
+  haloTopM: 0.8,
+  haloHalfWidthM: 0.16,
+  rearWingTopM: 0.86,
+} as const;
+
+/** Formula only. Not in VEHICLES, so Arcade's garage, AI roster and unlocks never see it. */
+export const FORMULA_VEHICLE: VehicleDef = {
+  id: 'formula-openwheel',
+  name: 'Formula Fiktif Open-Wheel',
+  shortName: 'FORMULA',
+  driverName: 'Pembalap Formula',
+  driverTitle: 'Mobil Roda Terbuka',
+  portraitIndex: 0, // The drivers sheet has eight faces; the Formula car reuses the first one.
+  cityOrigin: 'jakarta',
+  bumperQuote: 'Tikungan Kami, Minggir!',
+  perkName: 'Tanpa Perk',
+  perkDesc: 'Hanya aturan Formula: tanpa item, nitro, hop, drift boost dan lalu lintas.',
+  stats: { speed: 5, accel: 5, drift: 1, weight: 1 },
+  physicsTuning: derivePhysicsTuning(
+    { speed: 5, accel: 5, drift: 1, weight: 1 },
+    { x: 2.0, y: 0.95, z: 5.6 },
+    // Collision box is the whole envelope: wheel faces at ±0.985 m and nose and tail at ±2.8 m.
+    { massKg: 768, colliderHalf: { x: 1.0, z: 2.8 } },
+  ),
+  colors: {
+    primary: '#E10600',
+    secondary: '#F5F5F5',
+    accent: '#FFD60A',
+    ink: '#15151A',
+  },
+  unlockCostCoins: 0,
+  // Eye above the tub (0.55) and below the halo top (0.8), so the uprights pass behind eye level. Checked in tests/regression.cjs.
+  cockpitEye: { forwardM: 0, heightM: 0.62 },
+};
+
 export const VEHICLES_BY_ID: Record<VehicleId, VehicleDef> = {
   'bajaj-turbo': VEHICLES[0]!,
   'angkot-lyn': VEHICLES[1]!,
@@ -248,6 +308,7 @@ export const VEHICLES_BY_ID: Record<VehicleId, VehicleDef> = {
   'lcgc-scbd': VEHICLES[5]!,
   'pajeroner-strobo': VEHICLES[6]!,
   'sound-horeg': VEHICLES[7]!,
+  'formula-openwheel': FORMULA_VEHICLE,
 };
 
 export const DEFAULT_UNLOCKED_VEHICLES: readonly VehicleId[] = VEHICLES.filter(
@@ -256,4 +317,9 @@ export const DEFAULT_UNLOCKED_VEHICLES: readonly VehicleId[] = VEHICLES.filter(
 
 export function getVehicle(id: VehicleId): VehicleDef {
   return VEHICLES_BY_ID[id];
+}
+
+/** True only for Arcade garage vehicles. Worker paths without a race mode use this, so Formula-only cars are refused. */
+export function isArcadeVehicleId(value: unknown): value is VehicleId {
+  return typeof value === 'string' && VEHICLES.some((v) => v.id === value);
 }

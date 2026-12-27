@@ -2,12 +2,12 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   CIRCUITS_BY_ID,
   PLAYER_TICK_BYTE_LENGTH,
-  VEHICLES_BY_ID,
   computeRaceRewards,
   decodePlayerTick,
   encodeRoomTickBatch,
   getCircuit,
   getTrackSpline,
+  isArcadeVehicleId,
   rollItemForRank,
   validateSplineDelta,
   validateTimeTrialRun,
@@ -128,10 +128,6 @@ type ExtendedClientMessage =
 
 function isCircuitId(value: unknown): value is CircuitId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(CIRCUITS_BY_ID, value);
-}
-
-function isVehicleId(value: unknown): value is VehicleId {
-  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(VEHICLES_BY_ID, value);
 }
 
 function isWeatherId(value: unknown): value is WeatherId {
@@ -527,7 +523,7 @@ export class RaceRoomDO extends DurableObject<Env> {
 
     const attachment = this.getAttachment(ws);
     const roomCode = sanitizeRoomCode(msg.roomCode || attachment.roomCode);
-    const vehicleId: VehicleId = isVehicleId(msg.vehicleId) ? msg.vehicleId : 'bajaj-turbo';
+    const vehicleId: VehicleId = isArcadeVehicleId(msg.vehicleId) ? msg.vehicleId : 'bajaj-turbo';
     const name = sanitizeDisplayName(msg.name || 'Driver');
 
     let meta = this.getMeta();
@@ -645,7 +641,7 @@ export class RaceRoomDO extends DurableObject<Env> {
       return;
     }
 
-    const nextVehicle: VehicleId = isVehicleId(msg.vehicleId)
+    const nextVehicle: VehicleId = isArcadeVehicleId(msg.vehicleId)
       ? msg.vehicleId
       : (member.vehicle_id as VehicleId);
     const readyInt = msg.ready ? 1 : 0;
@@ -1119,7 +1115,7 @@ export class RaceRoomDO extends DurableObject<Env> {
       const lapTimesJson = fin ? fin.lap_times_json : JSON.stringify([]);
       const maxSpeedKmh = fin ? fin.max_speed_kmh : member.max_speed_kmh;
       const takedowns = fin ? fin.takedowns : member.takedowns;
-      const vehicleId: VehicleId = isVehicleId(member.vehicle_id)
+      const vehicleId: VehicleId = isArcadeVehicleId(member.vehicle_id)
         ? member.vehicle_id
         : 'bajaj-turbo';
 
@@ -1242,7 +1238,7 @@ export class RaceRoomDO extends DurableObject<Env> {
       playerId: row.player_id,
       slot: row.slot,
       name: row.name,
-      vehicleId: isVehicleId(row.vehicle_id) ? row.vehicle_id : 'bajaj-turbo',
+      vehicleId: isArcadeVehicleId(row.vehicle_id) ? row.vehicle_id : 'bajaj-turbo',
       ready: row.ready === 1,
       isHost: row.is_host === 1,
     }));
