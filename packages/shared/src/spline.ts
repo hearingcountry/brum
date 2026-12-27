@@ -584,3 +584,25 @@ export function measureControlPointsLength(controlPoints: TrackControlPoint[]): 
   };
   return new TrackSpline(dummyCircuit, 400).length;
 }
+
+// Guardrail geometry. Circuits with `wallFaceInset` (Formula) use one face for Rapier, the barrier
+// panels and the controller. Circuits without it keep their legacy values (Arcade).
+/** Vertex and barrier panel spacing along a unified guardrail, metres. */
+export const GUARDRAIL_STEP_M = 4;
+/** Controller centre limit sits this far inside the unified face. P3-03 replaces it with chassis clearance. */
+const CENTRE_CLEARANCE_M = 0.15;
+
+/** Inner face of the guardrail, metres beyond halfWidth. Rapier builds its wall here. */
+export function guardrailInset(circuit: Pick<CircuitDef, 'wallFaceInset'>): number {
+  return circuit.wallFaceInset ?? 0.8;
+}
+
+/** Controller centre limit, metres beyond halfWidth. */
+export function centreLimitInset(circuit: Pick<CircuitDef, 'wallFaceInset'>): number {
+  return circuit.wallFaceInset === undefined ? 0.65 : circuit.wallFaceInset - CENTRE_CLEARANCE_M;
+}
+
+/** Vertex count around a closed loop of `length` metres. `legacy` is the Arcade count. */
+export function guardrailSegments(circuit: Pick<CircuitDef, 'wallFaceInset'>, length: number, legacy: number): number {
+  return circuit.wallFaceInset === undefined ? legacy : Math.round(length / GUARDRAIL_STEP_M);
+}

@@ -253,6 +253,8 @@ export interface CircuitDef {
   defaultWeather: WeatherId;
   laps: number;
   lengthMeters: number;
+  /** Inner guardrail face, metres beyond halfWidth. Set = one shared face for Rapier, barrier panels and controller. */
+  wallFaceInset?: number;
   controlPoints: TrackControlPoint[];
   sectors: SectorDef[];
   ramps: RampDef[];

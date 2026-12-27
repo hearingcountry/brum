@@ -383,3 +383,55 @@ test('Wall contact check rejects empty, non-finite, no-Rapier and same-side resu
   assert.throws(() => checkWallContact(edit(0, { extremeDevM: 0.2 })), /did not move/);
   assert.throws(() => checkWallContact(edit(3, { nitroActiveRaceMs: null })), /never activated/);
 });
+
+test('Formula guardrail: Rapier wall and barrier panels come from the same spline samples', async () => {
+  const shared = load('packages/shared/src/index.ts');
+  const { RapierWorld } = load('apps/web/src/engine/RapierWorld.ts');
+  const { Kit } = load('apps/web/src/render/tracks/kit.ts');
+  const { barrierLateral, PANEL_DEPTH } = load('apps/web/src/render/tracks/trackside.ts');
+  const circuit = shared.getCircuit('formula-fiktif');
+  const spline = shared.getTrackSpline('formula-fiktif');
+  // Arcade keeps its legacy offsets: Rapier 0.8 m, controller 0.65 m, 480 wall vertices.
+  for (const arcade of shared.CIRCUITS.filter(c => c.wallFaceInset === undefined)) {
+    assert.equal(shared.guardrailInset(arcade), 0.8);
+    assert.equal(shared.centreLimitInset(arcade), 0.65);
+    assert.equal(shared.guardrailSegments(arcade, 1000, 480), 480);
+  }
+  assert.ok(Math.abs(shared.centreLimitInset(circuit) - 0.65) < 1e-9); // 0.8 face - 0.15 clearance
+  const n = shared.guardrailSegments(circuit, spline.length, 480);
+  assert.equal(n, Math.round(spline.length / shared.GUARDRAIL_STEP_M));
+
+  // Capture the trimesh vertices RapierWorld really builds: road, left wall, right wall.
+  const rw = new RapierWorld();
+  assert.equal(await rw.init(), true);
+  const R = rw.rapier;
+  const meshes = [];
+  const originalTrimesh = R.ColliderDesc.trimesh;
+  R.ColliderDesc.trimesh = (verts, indices, flags) => { meshes.push(verts); return originalTrimesh(verts, indices, flags); };
+  try {
+    rw.buildTrack(circuit, spline);
+  } finally {
+    R.ColliderDesc.trimesh = originalTrimesh;
+    rw.disposeTrack();
+  }
+  const walls = { [-1]: meshes[1], [1]: meshes[2] };
+  assert.equal(meshes.length, 3);
+
+  // Visual panel inner face at each grid chainage must sit on the Rapier wall vertex (float32 tolerance).
+  const kit = new Kit({}, circuit, spline, { buildings: [], roads: [], green: [] });
+  for (const side of [-1, 1]) {
+    assert.equal(walls[side].length, n * 2 * 3, `wall ${side} vertex count`);
+    for (let i = 0; i < n; i++) {
+      const s = (i / n) * spline.length;
+      const inner = barrierLateral(circuit, spline.sample(s).halfWidth) - PANEL_DEPTH / 2;
+      const visual = kit.at(s, side * inner);
+      const rapierX = walls[side][i * 6], rapierZ = walls[side][i * 6 + 2];
+      assert.ok(Math.abs(rapierX - visual.x) < 1e-3 && Math.abs(rapierZ - visual.z) < 1e-3,
+        `side ${side} vertex ${i}: rapier (${rapierX}, ${rapierZ}) visual (${visual.x}, ${visual.z})`);
+    }
+    // Finish seam: the last vertex joins back to the first with one grid step, no gap.
+    const last = (n - 1) * 6, first = 0;
+    const seam = Math.hypot(walls[side][last] - walls[side][first], walls[side][last + 2] - walls[side][first + 2]);
+    assert.ok(seam < shared.GUARDRAIL_STEP_M * 1.05, `side ${side} seam ${seam.toFixed(2)} m`);
+  }
+});

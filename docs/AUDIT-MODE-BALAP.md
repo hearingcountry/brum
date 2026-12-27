@@ -39,3 +39,7 @@ Data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), O
 | 2 | Jakarta SCBD–Bundaran HI | 3,08 km | Uji dua arah koridor Sudirman sebagai ruas terpisah. Periksa median, persimpangan bertingkat dan kemungkinan proyeksi mobil berpindah ke jalur balik. |
 
 Ambil ekstrak OSM yang mencakup koridor kosong. Pilih bagian khas dari tiap loop, potong sambungan lama, lalu ekspor jalan, bangunan dan landmark dalam satu koordinat per kota. Uji lebar efektif dengan dua mobil, konflik antarruas, urutan sektor, reset, dua lap AI dan pemutaran ghost sebelum merilis ID baru. Simpan empat trek pendek untuk sesi cepat. Malang didahulukan karena jarak antarsampel lebih pendek, kelayakan jaringan jalannya belum diverifikasi.
+
+## Catatan 27 Desember 2026 · P3-02
+
+Untuk Formula Fiktif, panel pembatas kini berada di muka dalam dinding Rapier (8,80 m), bukan di 9,38 m. Dinding fisik dan panel memakai titik yang sama tiap 4 m. Batas pengendali tetap 8,65 m, jadi penetrasi di atas tidak berubah (1,30; 1,27; 1,76; 1,77 m). Arcade tidak berubah. Rincian dan batas uji ada di [progres](../PROGRESS.md).
