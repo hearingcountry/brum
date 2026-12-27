@@ -55,7 +55,7 @@ const CONTROL_POINTS: TrackControlPoint[] = [
   { x: -4, y: 0.0, z: -32, halfWidth: 10.6, bank: -0.03, surface: 'asphalt' }, // Sprint under Siola Skybridge
 ];
 
-export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = geographicCircuit({
+export const SURABAYA_BASE: CircuitDef = {
   id: 'surabaya-tunjungan',
   name: 'Tunjungan Romansa GP',
   city: 'Surabaya',
@@ -293,4 +293,5 @@ export const SURABAYA_TUNJUNGAN_CIRCUIT: CircuitDef = geographicCircuit({
   },
   cardImage: '/assets/art/card-surabaya.jpg',
   skyImage: '/assets/art/sky-surabaya.jpg',
-});
+};
+export const SURABAYA_TUNJUNGAN_CIRCUIT = geographicCircuit(SURABAYA_BASE);

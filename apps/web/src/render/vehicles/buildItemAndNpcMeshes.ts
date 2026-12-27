@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { DestructibleKind, HazardKind, ItemId } from '@brum/shared';
 import type { ActiveNpcVehicle } from '../../contracts';
 import { createPaperMaterial } from '../materials/paperMaterials';
+import { addRider, bakeStatic, createDecalSheet, partsOf, platePaint, stickerPaint, windowPaint } from './buildVehicleMesh';
 
 /**
  * Shared ink outline material & cached textures/materials so spawning dozens of
@@ -817,81 +818,85 @@ export function createTrapMesh(kind: 'jukir-gaib' | 'oil-slick', radius: number)
 // 6. NPC TRAFFIC VEHICLES (TransJakarta, Suroboyo Bus, Angkot, Ojol)
 // ============================================================================
 
+/** One baked prototype per kind/colour: clones share geometry and materials. */
+const npcPrototypes = new Map<string, THREE.Group>();
+
 export function createNpcVehicleMesh(
   kind: ActiveNpcVehicle['kind'],
   color?: string,
 ): THREE.Group {
+  const key = `${kind}|${color ?? ''}`;
+  let proto = npcPrototypes.get(key);
+  if (!proto) npcPrototypes.set(key, (proto = buildNpcPrototype(kind, color)));
+  const group = proto.clone();
+  group.userData.wheels = group.children.filter((c) => c.name === 'wheel');
+  return group;
+}
+
+function buildNpcPrototype(kind: ActiveNpcVehicle['kind'], color?: string): THREE.Group {
   const group = new THREE.Group();
   const wheels: THREE.Object3D[] = [];
-  group.userData.wheels = wheels;
+  const p = partsOf(group);
+  const decals = createDecalSheet();
 
   const darkTireMat = getCachedMat('npc-tire', '#1A1D24');
   const rimMat = getCachedMat('npc-rim', '#CBD5E1');
   const glassMat = getCachedMat('npc-glass', '#1F3654', { foil: true, roughness: 0.22 });
+  const trimMat = getCachedMat('npc-trim', '#20242C');
+  const amberMat = getCachedMat('npc-amber', '#FF9F1C');
   const headMat = new THREE.MeshBasicMaterial({ color: '#FFF7CC' });
   const tailMat = new THREE.MeshBasicMaterial({ color: '#FF2A2A' });
 
   const addNpcWheel = (x: number, y: number, z: number, r: number, w: number) => {
     const wg = new THREE.Group();
+    wg.name = 'wheel';
     wg.position.set(x, y, z);
-    const cylGeo = new THREE.CylinderGeometry(r, r, w, 12);
-    cylGeo.rotateZ(Math.PI / 2);
-    const tire = addHullOutline(new THREE.Mesh(cylGeo, darkTireMat), 1.08, 1.08, 1.08);
-    const hub = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, r * 0.9, r * 0.22), rimMat);
-    wg.add(tire, hub);
+    const part = partsOf(wg);
+    const drum = (radius: number, len: number) => new THREE.CylinderGeometry(radius, radius, len, 16).rotateZ(Math.PI / 2);
+    part.put(drum(r, w), darkTireMat, 0, 0, 0);
+    part.put(drum(r * 0.6, w + 0.02), rimMat, 0, 0, 0);
+    part.box(trimMat, w + 0.04, r * 0.16, r * 0.9, 0, 0, 0);
+    bakeStatic(wg, new Set(), 'wheel');
+    for (const part of wg.children) part.castShadow = false; // traffic wheels: not worth a shadow call each
     group.add(wg);
     wheels.push(wg);
   };
 
   if (kind === 'transjakarta' || kind === 'suroboyo-bus') {
     const isTJ = kind === 'transjakarta';
-    const primaryMat = getCachedMat(
-      `bus-${kind}-${color ?? 'def'}`,
-      color ?? (isTJ ? '#0062B8' : '#D62828'),
-    );
-    const secondaryMat = getCachedMat(
-      `bus-sec-${kind}`,
-      isTJ ? '#F8FAFC' : '#FFD60A',
-    );
+    const primaryMat = getCachedMat(`bus-${kind}-${color ?? 'def'}`, color ?? (isTJ ? '#0062B8' : '#D62828'));
+    const secondaryMat = getCachedMat(`bus-sec-${kind}`, isTJ ? '#F8FAFC' : '#FFD60A');
     const acMat = getCachedMat('bus-ac', '#E2E8F0');
 
-    // Long BRT Bus Hull (2.5m wide x 3.0m tall x 9.6m long!)
-    const lower = addHullOutline(new THREE.Mesh(new THREE.BoxGeometry(2.55, 1.35, 9.6), primaryMat), 1.03, 1.04, 1.015);
-    lower.position.y = 1.08;
+    // Long BRT Bus Hull (2.5m wide x 3.0m tall x 9.6m long)
+    const lower = addHullOutline(p.soft(primaryMat, 2.55, 1.35, 9.6, 0.14, 0, 1.08, 0), 1.03, 1.04, 1.015);
+    addHullOutline(p.soft(secondaryMat, 2.52, 1.42, 9.5, 0.2, 0, 2.42, 0), 1.03, 1.04, 1.015);
     lower.castShadow = true;
+    p.box(glassMat, 2.58, 0.92, 8.6, 0, 2.38, 0.1);
+    p.box(glassMat, 2.26, 1.1, 0.14, 0, 2.32, 4.76);
+    for (const z of [1.6, -1.8]) addHullOutline(p.soft(acMat, 1.65, 0.34, 2.4, 0.1, 0, 3.26, z), 1.05, 1.15, 1.04);
 
-    const upper = addHullOutline(new THREE.Mesh(new THREE.BoxGeometry(2.52, 1.42, 9.5), secondaryMat), 1.03, 1.04, 1.015);
-    upper.position.y = 2.42;
-    upper.castShadow = true;
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.42), new THREE.MeshBasicMaterial({ map: getBusBannerTexture(kind) }));
+    front.position.set(0, 2.94, 4.82);
+    group.add(front);
 
-    // Panoramic window band
-    const winBand = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.92, 8.6), glassMat);
-    winBand.position.set(0, 2.38, 0.1);
-    const frontWs = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.1, 0.14), glassMat);
-    frontWs.position.set(0, 2.32, 4.76);
-
-    // Roof AC pods
-    const ac1 = addHullOutline(new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.34, 2.4), acMat), 1.05, 1.15, 1.04);
-    ac1.position.set(0, 3.26, 1.6);
-    const ac2 = addHullOutline(new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.34, 2.4), acMat), 1.05, 1.15, 1.04);
-    ac2.position.set(0, 3.26, -1.8);
-
-    // Side & front transit banners
-    const bannerTex = getBusBannerTexture(kind);
-    const bannerMat = new THREE.MeshBasicMaterial({ map: bannerTex });
-    const frontSign = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.42), bannerMat);
-    frontSign.position.set(0, 2.94, 4.82);
-
-    // Headlights & Taillights
-    for (const sx of [-0.92, 0.92]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.24, 0.12), headMat);
-      hl.position.set(sx, 0.92, 4.82);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.56, 0.12), tailMat);
-      tl.position.set(sx, 1.12, -4.82);
-      group.add(hl, tl);
+    // Rear: route board, passenger window, engine louvres, lamp stacks, bumper
+    p.soft(trimMat, 1.74, 0.34, 0.1, 0.04, 0, 2.94, -4.74);
+    decals.add(group, 1.6, 0.26, 0, 2.94, -4.8, stickerPaint([isTJ ? '1  BLOK M – KOTA' : 'R1  PURABAYA – PERAK'], '#10131A', '#FFC83D', '#10131A'));
+    decals.add(group, 1.86, 0.68, 0, 2.3, -4.76, windowPaint([[0.18, 'hijab'], [0.42, 'hair'], [0.64, 'cap'], [0.84, 'hair']]));
+    decals.add(group, 1.3, 0.24, 0, 1.55, -4.81, stickerPaint([isTJ ? 'transjakarta' : 'SUROBOYO BUS'], '#F8FAFC', isTJ ? '#0062B8' : '#D62828'));
+    p.soft(trimMat, 1.5, 0.6, 0.06, 0.025, 0, 1.03, -4.8);
+    for (let i = 0; i < 6; i++) p.box(rimMat, 1.38, 0.03, 0.04, 0, 0.83 + i * 0.08, -4.83);
+    p.soft(trimMat, 2.6, 0.26, 0.22, 0.08, 0, 0.5, -4.8);
+    decals.add(group, 0.62, 0.2, 0, 0.5, -4.92, platePaint(isTJ ? 'B 7001 TGJ' : 'L 7001 UE', 'yellow'));
+    for (const s of [-1, 1]) {
+      p.box(headMat, 0.42, 0.24, 0.12, s * 0.92, 0.92, 4.82);
+      p.soft(trimMat, 0.32, 0.86, 0.08, 0.035, s * 1.02, 1.18, -4.78);
+      p.box(tailMat, 0.22, 0.36, 0.05, s * 1.02, 1.36, -4.83);
+      p.box(amberMat, 0.22, 0.2, 0.05, s * 1.02, 1.05, -4.83);
+      p.box(rimMat, 0.22, 0.14, 0.05, s * 1.02, 0.86, -4.83);
+      p.box(trimMat, 0.46, 0.34, 0.04, s * 1.0, 0.28, -3.62);
     }
-
-    group.add(lower, upper, winBand, frontWs, ac1, ac2, frontSign);
 
     for (const [wx, wz] of [
       [-1.24, 3.1],
@@ -904,23 +909,23 @@ export function createNpcVehicleMesh(
   } else if (kind === 'angkot-npc') {
     const bodyMat = getCachedMat(`npc-angkot-${color ?? '#0096C7'}`, color ?? '#0096C7');
     const roofMat = getCachedMat('npc-angkot-roof', '#FFD60A');
-    const hull = addHullOutline(new THREE.Mesh(new THREE.BoxGeometry(1.82, 1.52, 3.7), bodyMat), 1.04, 1.04, 1.03);
-    hull.position.y = 1.06;
+    const hull = addHullOutline(p.soft(bodyMat, 1.82, 1.52, 3.7, 0.16, 0, 1.06, 0), 1.04, 1.04, 1.03);
     hull.castShadow = true;
-    const roof = addHullOutline(new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.18, 3.55), roofMat), 1.04, 1.18, 1.03);
-    roof.position.y = 1.9;
-    const win = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.52, 2.85), glassMat);
-    win.position.set(0, 1.44, 0.08);
-    const fws = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.52, 0.1), glassMat);
-    fws.position.set(0, 1.44, 1.86);
-    for (const sx of [-0.62, 0.62]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.1), headMat);
-      hl.position.set(sx, 0.78, 1.87);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.1), tailMat);
-      tl.position.set(sx, 0.78, -1.87);
-      group.add(hl, tl);
+    addHullOutline(p.soft(roofMat, 1.76, 0.18, 3.55, 0.08, 0, 1.9, 0), 1.04, 1.18, 1.03);
+    p.box(glassMat, 1.86, 0.52, 2.85, 0, 1.44, 0.08);
+    p.box(glassMat, 1.58, 0.52, 0.1, 0, 1.44, 1.86);
+    decals.add(group, 1.3, 0.46, 0, 1.44, -1.856, windowPaint([[0.3, 'hijab'], [0.7, 'cap']], 'DOA IBU'));
+    decals.add(group, 0.9, 0.16, 0, 1.8, -1.87, stickerPaint(['LYN · TRAYEK KOTA'], '#FFCB2B', '#151924'));
+    decals.add(group, 0.56, 0.18, 0, 0.66, -1.856, platePaint('N 1208 UA', 'yellow'));
+    p.box(trimMat, 1.4, 0.02, 0.02, 0, 1.08, -1.85);
+    p.soft(trimMat, 1.88, 0.2, 0.22, 0.07, 0, 0.42, -1.82);
+    for (const s of [-1, 1]) {
+      p.box(headMat, 0.24, 0.16, 0.1, s * 0.62, 0.78, 1.87);
+      p.soft(trimMat, 0.19, 0.44, 0.08, 0.035, s * 0.72, 0.9, -1.82);
+      p.box(tailMat, 0.13, 0.22, 0.05, s * 0.72, 0.98, -1.87);
+      p.box(amberMat, 0.13, 0.12, 0.05, s * 0.72, 0.78, -1.87);
+      p.box(trimMat, 0.28, 0.24, 0.035, s * 0.8, 0.22, -1.56);
     }
-    group.add(hull, roof, win, fws);
     for (const [wx, wz] of [
       [-0.88, 1.1],
       [0.88, 1.1],
@@ -933,18 +938,29 @@ export function createNpcVehicleMesh(
     // ojol-npc: nimble green Ojol traffic scooter
     const greenMat = getCachedMat('npc-ojol-green', color ?? '#00AA13');
     const darkMat = getCachedMat('npc-ojol-dark', '#1F242C');
-    const body = addHullOutline(new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.65, 1.85), darkMat), 1.08, 1.08, 1.05);
-    body.position.y = 0.62;
-    const rider = addHullOutline(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.68, 0.42), greenMat), 1.08, 1.06, 1.1);
-    rider.position.set(0, 1.24, -0.05);
-    const helm = addHullOutline(new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), greenMat), 1.1, 1.1, 1.1);
-    helm.position.set(0, 1.72, 0.02);
-    const box = addHullOutline(new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.48, 0.52), greenMat), 1.08, 1.08, 1.08);
-    box.position.set(0, 1.1, -0.72);
-    group.add(body, rider, helm, box);
-    addNpcWheel(0, 0.32, 0.76, 0.32, 0.18);
-    addNpcWheel(0, 0.32, -0.72, 0.32, 0.22);
+    p.soft(darkMat, 0.32, 0.34, 1.0, 0.1, 0, 0.55, 0);
+    p.soft(greenMat, 0.44, 0.5, 0.3, 0.13, 0, 0.98, 0.66).rotation.x = 0.2;
+    p.soft(greenMat, 0.34, 0.26, 0.85, 0.11, 0, 0.76, -0.55);
+    p.soft(darkMat, 0.32, 0.12, 0.9, 0.055, 0, 0.89, -0.3);
+    p.rod(rimMat, 0.035, [0, 0.32, 0.8], [0, 1.15, 0.6]);
+    p.rod(darkMat, 0.035, [-0.42, 1.16, 0.56], [0.42, 1.16, 0.56]);
+    addRider(group, {
+      jacket: greenMat,
+      pants: getCachedMat('npc-ojol-pants', '#2B3040'),
+      helmet: greenMat,
+      trim: getCachedMat('npc-ojol-lime', '#B0FA28'),
+      skin: getCachedMat('npc-skin', '#C98D62'),
+      dark: darkMat,
+    });
+    addHullOutline(p.soft(greenMat, 0.52, 0.42, 0.42, 0.06, 0, 1.15, -0.78), 1.06, 1.06, 1.06);
+    p.soft(darkMat, 0.55, 0.09, 0.45, 0.035, 0, 1.38, -0.78);
+    decals.add(group, 0.44, 0.17, 0, 1.17, -1.01, stickerPaint(['ANTAR CEPAT'], '#00AA13', '#FFFFFF', '#B6FF2E'));
+    decals.add(group, 0.36, 0.13, 0, 0.6, -1.09, platePaint('B 3112 TRF', 'white'));
+    p.box(tailMat, 0.16, 0.09, 0.05, 0, 0.77, -1.04);
+    addNpcWheel(0, 0.32, 0.78, 0.32, 0.13);
+    addNpcWheel(0, 0.32, -0.72, 0.32, 0.16);
   }
 
+  bakeStatic(group, new Set(wheels));
   return group;
 }

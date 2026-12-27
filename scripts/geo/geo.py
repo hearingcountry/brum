@@ -2,7 +2,10 @@ import json,networkx as nx,math,sys
 from shapely.geometry import LineString,Polygon
 city=sys.argv[1]
 j=city=='jkt'
-lon,lat=(106.82294,-6.19514) if city=='hi' else (106.809,-6.226) if j else (112.74,-7.26)
+# Projection origin (lon, lat) per district extract.
+ORIGINS={'hi':(106.82294,-6.19514),'jkt':(106.809,-6.226),'sby':(112.74,-7.26),
+ 'kyt':(112.6305,-7.9775),'vet':(112.616,-7.955),'mlb':(110.3655,-7.7925)}
+lon,lat=ORIGINS[city]
 # WGS84 radii of curvature evaluated at the district origin.
 phi=math.radians(lat)
 e2=0.00669437999014
@@ -16,7 +19,9 @@ ways=[o for o in data if o['type']=='way' and all(i in pts for i in o['nodes'])]
 G=nx.Graph()
 for w in ways:
  t=w.get('tags',{})
- if t.get('highway') not in 'primary secondary tertiary residential unclassified trunk primary_link secondary_link tertiary_link'.split():continue
+ # The UB campus boulevard is mapped as a service road.
+ campus=city=='vet' and t.get('highway')=='service' and t.get('name','').startswith(('Jalan Kampus Universitas Brawijaya','Bundaran Tugu'))
+ if not campus and t.get('highway') not in 'primary secondary tertiary residential unclassified trunk primary_link secondary_link tertiary_link'.split():continue
  for a,b in zip(w['nodes'],w['nodes'][1:]):
   G.add_edge(a,b,d=math.dist(pts[a],pts[b]),name=t.get('name','?'))
 def near(x,z):return min(G,key=lambda i:math.dist(pts[i],(x,z)))

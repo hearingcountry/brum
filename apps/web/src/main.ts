@@ -1,6 +1,6 @@
 import './styles/brum.css';
 import { resolvePedals } from './engine/Pedals';
-import type { CircuitId, VehicleId, VehicleInput, WeatherId } from '@brum/shared';
+import { getCircuit, type CircuitId, type VehicleId, type VehicleInput, type WeatherId } from '@brum/shared';
 import type { RaceRuntimeState } from './contracts';
 import { AudioEngine } from './audio/AudioEngine';
 import { RaceEngine } from './engine/RaceEngine';
@@ -251,12 +251,7 @@ class BrumApp {
       this.hud.clear();
 
       if (needsCircuitLoad) {
-        this.menu.showLoading(
-          35,
-          circuitId === 'jakarta-hi' ? 'Menuju Bundaran HI...' : circuitId === 'jakarta-scbd'
-            ? 'Menuju Jakarta SCBD...'
-            : 'Menuju Surabaya Jl. Tunjungan...',
-        );
+        this.menu.showLoading(35, `Menuju ${getCircuit(circuitId).name}...`);
       }
 
       await this.engine.startRace({

@@ -1,5 +1,15 @@
 # Progres Brum
 
+## 27 Desember 2026 · tiga lintasan baru
+
+Malang Kayutangan (2,39 km), Jalan Veteran–kampus UB (3,30 km) dan Jogja Malioboro (3,22 km) ditambahkan dari data OSM, masing-masing dengan landmark, palet, kartu dan papan peringkat lokal. Kota Malang dan Yogyakarta tidak masuk tim City Wars; kendaraan dan item mengikuti set Surabaya.
+
+Poles visual: SIOLA dan Hotel Majapahit bersiluet sendiri, bagian belakang kendaraan dan pengendara dibangun ulang, barisan penonton dan tribun di sisi lintasan, pantulan lampu di aspal saat hujan, warna ruko lebih beragam. Pohon dan tiang yang berdiri di tengah jalan (Bundaran UB, tikungan tajam) dihilangkan. Papan toko kini instanced (tekstur Malioboro turun dari 246 ke 81) dan geometri dipecah per petak agar bisa di-cull; segitiga per frame turun sekitar 20–60%. Rintangan dan token di atas 180 m disembunyikan, sehingga draw call turun dari 630–810 menjadi 460–540 pada titik yang diukur.
+
+Kamera bumper kini menjadi pandangan pengemudi: stang untuk ojol, matic dan bajaj, dasbor serta setir untuk mobil. Kebocoran geometry saat ganti sirkuit (bertambah sekitar 550 per putaran enam sirkuit, sudah ada sebelumnya) diperbaiki. Medali Malioboro dikalibrasi agar setara dengan sirkuit lain. Tes, typecheck dan build lulus, dan keenam sirkuit diselesaikan AI di browser lokal sampai layar hasil.
+
+Monaco Astra dijalankan lokal (dibundel dari sumbernya tanpa menjalankan skrip repo, jaringan luar diblokir) dan difoto di tiga titik dari tiga kamera, lalu dibandingkan dengan kamera pengemudi, kejar dan sinematik Brum pada cuaca siang. Dari situ pilar kokpit mobil dan bajaj dirampingkan dan digeser ke tepi agar arah tikungan terlihat, dan cakrawala Malang serta Jogja mendapat siluet gunung (Arjuno, Semeru, Kawi, Tengger; Merapi, Merbabu, Menoreh) dengan posisi dan tinggi perkiraan. Papan toko Malioboro memakai nama fiktif; nama OSM tetap dipakai sebagai kunci pencocokan bangunan tetapi tidak tampil di layar. Kotak item di HP potret dan spion kokpit mobil digeser agar tidak bertumpuk. Rute API mulai, selesai dan papan peringkat untuk tiga lintasan baru diperiksa di Node dengan tiruan D1 (bukan runtime Cloudflare); lap mustahil ditolak. Hasil per versi ada di [P1](docs/roadmap/P1.md). Waktu frame pada HP fisik belum diukur.
+
 ## 27 Desember 2026
 
 Acuan visual Monaco ditetapkan langsung ke [Astra dan Opus di GitHub](docs/roadmap/P1.md). Bundaran HI kini memiliki air mancur, patung dan Hotel Indonesia Kempinski. Kamera mengarah ke belokan dan penempatan ramp serta boost mengikuti kelurusan jalan. Detail kendaraan dan skyline masih di bawah kedua acuan. Tujuh tes, typecheck dan build lulus. Uji browser lokal dengan AI dipercepat finis kedua dari delapan di HI dalam 84,250 detik (44,883 + 39,367). Layar hasil mengonfirmasi PB dan ghost.

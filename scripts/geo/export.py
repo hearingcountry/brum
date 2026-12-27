@@ -1,5 +1,16 @@
 from geo import G, city, j, LineString, Polygon, near, nx, p, pts, ways, json, lon, lat, east, north
-anchors=[(-4,128),(12,-189),(42,-263),(105,-303),(172,-224),(182,-39),(341,8),(373,51),(173,186),(123,376),(69,428)] if j else [(-322,-445),(116,296),(631,473),(724,85),(393,-30),(399,-272),(-331,-468)]
+# Junctions the loop passes, in driving order.
+ANCHORS={
+ 'jkt':[(-4,128),(12,-189),(42,-263),(105,-303),(172,-224),(182,-39),(341,8),(373,51),(173,186),(123,376),(69,428)],
+ 'sby':[(-322,-445),(116,296),(631,473),(724,85),(393,-30),(399,-272),(-331,-468)],
+ # Basuki Rahmat south, around Alun-Alun Merdeka, back by Majapahit and Tugu.
+ 'kyt':[(-113,-111),(-17,457),(-67,634),(90,678),(130,479),(33,312),(352,16),(325,-56)],
+ # Veteran gate, through the UB campus to the Suhat side, back by Panjaitan.
+ 'vet':[(-289,137),(-181,-285),(-56,-555),(94,-426),(688,186),(393,358),(71,167)],
+ # Malioboro to Titik Nol, returning by Suryotomo, Mataram and Abu Bakar Ali.
+ 'mlb':[(73,-262),(-56,773),(-82,981),(416,996),(397,461),(207,-262)],
+}
+anchors=ANCHORS.get(city,[])
 if city == 'hi':
  import math
  # Join opposite carriageways with two closed-course hairpins.
@@ -17,7 +28,10 @@ if city == 'hi':
 else:
  route=[]
  for a,b in zip(anchors,anchors[1:]+anchors[:1]):
-  path=nx.shortest_path(G,near(*a),near(*b),weight='d')
+  # A later leg may not reuse an earlier one, so the loop cannot cross itself.
+  start,end=near(*a),near(*b)
+  free=G if city in ('jkt','sby') else nx.restricted_view(G,set(route)-{start,end},[])
+  path=nx.shortest_path(free,start,end,weight='d')
   print(p(path[0]),round(nx.path_weight(G,path,'d')),list(dict.fromkeys(G[u][v]['name'].replace('Sudirman Central Business District ','') for u,v in zip(path,path[1:]))))
   route+=path[:-1]
  line=LineString([pts[i] for i in route+[route[0]]])
@@ -60,7 +74,10 @@ for w in ways:
  def num(k):
   try:return float(t.get(k,'').split()[0])
   except (ValueError,IndexError):return 0
- h=num('height') or num('building:levels')*3.6 or (7 if poly.area<200 else 12)
+ h,levels=num('height'),num('building:levels')
+ # A few height tags in the newer areas are impossible (75 m for six floors): trust the floors there.
+ if city in ('kyt','vet','mlb') and h>max(48,levels*5):h=0
+ h=h or levels*3.6 or (7 if poly.area<200 else 12)
  if dist>155 and h<16:continue
  buildings.append([round(h,1),outline,t.get('name','') if dist<95 else ''])
 print('buildings',len(buildings))

@@ -462,7 +462,7 @@ export class RaceEngine {
       st.introProgress01 = 1;
       this.emitAudio({ kind: 'countdown-go', intensity: 1.0 });
 
-      const goText = st.circuit.cityId === 'surabaya' ? 'GASPOL REK!!' : 'GASPOL!!';
+      const goText = { surabaya: 'GASPOL REK!!', malang: 'GASPOL KER!!', jogja: 'GASPOL LUR!!', jakarta: 'GASPOL!!' }[st.circuit.cityId];
       this.emitCallout(goText, st.circuit.name.toUpperCase(), '#FFC632', 1400, 1.35);
 
       const player = st.racers[st.playerIndex]!;

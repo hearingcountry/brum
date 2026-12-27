@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { CIRCUITS } from '@brum/shared';
 import type { Env } from './env.js';
 import { leaderboardRoutes } from './routes/leaderboard.js';
 import { roomsApiRoutes, roomsWsRoutes } from './routes/rooms.js';
@@ -43,7 +44,7 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'brum-worker',
-    circuits: ['jakarta-scbd', 'jakarta-hi', 'surabaya-tunjungan'],
+    circuits: CIRCUITS.map(c => c.id),
   });
 });
 

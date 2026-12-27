@@ -3,9 +3,19 @@
  * ZERO Three.js, ZERO DOM, ZERO Rapier imports — shared verbatim between browser & Cloudflare Workers/DOs.
  */
 
-export type CircuitId = 'jakarta-hi' | 'jakarta-scbd' | 'surabaya-tunjungan';
+export type CircuitId =
+  | 'jakarta-hi'
+  | 'jakarta-scbd'
+  | 'surabaya-tunjungan'
+  | 'malang-kayutangan'
+  | 'malang-veteran'
+  | 'jogja-malioboro';
 
+/** Driver home teams for City Wars. */
 export type CityId = 'jakarta' | 'surabaya';
+
+/** Where a circuit is; wider than the two City Wars teams. */
+export type CircuitCityId = CityId | 'malang' | 'jogja';
 
 export type WeatherId = 'dusk' | 'rain' | 'heat42';
 
@@ -236,8 +246,8 @@ export interface CircuitPalette {
 export interface CircuitDef {
   id: CircuitId;
   name: string;
-  city: 'Jakarta' | 'Surabaya';
-  cityId: CityId;
+  city: 'Jakarta' | 'Surabaya' | 'Malang' | 'Yogyakarta';
+  cityId: CircuitCityId;
   tagline: string;
   defaultWeather: WeatherId;
   laps: number;

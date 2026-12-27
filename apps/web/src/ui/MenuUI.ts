@@ -59,12 +59,18 @@ const CIRCUIT_LOCATION_SUBTITLES: Record<CircuitId, string> = {
   'jakarta-hi': 'Jakarta · Bundaran HI',
   'jakarta-scbd': 'Jakarta · SCBD 1:1',
   'surabaya-tunjungan': 'Surabaya · Tunjungan 1:1',
+  'malang-kayutangan': 'Malang · Kayutangan 1:1',
+  'malang-veteran': 'Malang · Veteran & Kampus UB 1:1',
+  'jogja-malioboro': 'Yogyakarta · Malioboro 1:1',
 };
 
 const CIRCUIT_SHORT_LABELS: Record<CircuitId, string> = {
   'jakarta-hi': 'Bundaran HI',
   'jakarta-scbd': 'Jakarta SCBD',
   'surabaya-tunjungan': 'Surabaya Tunjungan',
+  'malang-kayutangan': 'Kayutangan',
+  'malang-veteran': 'Veteran UB',
+  'jogja-malioboro': 'Malioboro',
 };
 
 const QUALITY_OPTIONS: Array<{ id: QualityPreset; label: string }> = [
@@ -805,9 +811,7 @@ export class MenuUI {
           </div>
           <div class="modal-body">
             <div class="hub-tabs">
-              <button class="choice-pill ${circuitId === 'jakarta-scbd' ? 'choice-pill--active' : ''}" data-lb-circuit="jakarta-scbd">Jakarta SCBD</button>
-              <button class="choice-pill ${circuitId === 'jakarta-hi' ? 'choice-pill--active' : ''}" data-lb-circuit="jakarta-hi">Bundaran HI</button>
-              <button class="choice-pill ${circuitId === 'surabaya-tunjungan' ? 'choice-pill--active' : ''}" data-lb-circuit="surabaya-tunjungan">Surabaya Tunjungan</button>
+              ${CIRCUITS.map(c => `<button class="choice-pill ${circuitId === c.id ? 'choice-pill--active' : ''}" data-lb-circuit="${c.id}">${CIRCUIT_SHORT_LABELS[c.id]}</button>`).join('')}
             </div>
             <div class="medal-strip" style="margin-bottom:14px;">
               <div class="medal-chip">PERUNGGU<span>${formatRaceTime(circuit.medalTimesMs.bronze)}</span></div>

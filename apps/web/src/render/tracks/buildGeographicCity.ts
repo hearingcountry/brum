@@ -2,21 +2,31 @@ import { shopGlass } from './shopGlass';
 import { canopyMaterial } from './canopy';
 import { addHiLandmarks } from './hiLandmarks';
 import * as THREE from 'three';
-import type { CircuitDef, TrackSpline } from '@brum/shared';
+import type { CircuitDef, CircuitId, TrackSpline } from '@brum/shared';
 import type { WorldTrackBuild } from '../../contracts';
 import { buildTrackRoadMesh, placeOnSpline } from './trackGeometry';
-import { createColonialFacadeTexture, createSkyscraperFacadeTexture, createSignTexture, isSharedTexture } from '../materials/paperMaterials';
+import { createColonialFacadeTexture, createSkyscraperFacadeTexture, createSignTexture, createWetStreak, getGroundTexture, isSharedTexture } from '../materials/paperMaterials';
 import hiCity from './hi-city';
 import { buildBundaranHIFountain } from './buildJakartaSCBD';
 import jakarta from './jkt-city';
 import surabaya from './sby-city';
+import { Kit, addTiled, type City, type Dressing, type Ring } from './kit';
+import { buildTrackside } from './trackside';
+import { KAYUTANGAN } from './landmarks/kayutangan';
+import { VETERAN } from './landmarks/veteran';
+import { MALIOBORO } from './landmarks/malioboro';
+import { TUNJUNGAN } from './landmarks/tunjungan';
 
-type Ring = [number, number][];
-type City = {
-  buildings: [number, Ring, string][];
-  roads: [number, Ring][];
-  green: [number, Ring][];
+const DRESSING: Partial<Record<CircuitId, Dressing>> = {
+  'surabaya-tunjungan': TUNJUNGAN, 'malang-kayutangan': KAYUTANGAN,
+  'malang-veteran': VETERAN, 'jogja-malioboro': MALIOBORO,
 };
+import kayutangan from './kyt-city';
+import veteran from './vet-city';
+import malioboro from './mlb-city';
+
+const SHOPS = ['KEDAI KOPI','APOTEK','SOTO AYAM','TOKO BUKU','BAKMI','ROTI BAKAR'];
+const SHOP_COLORS = ['#65342b','#146049','#974228','#213649'];
 
 // Batch by surface, never by building. Coordinates are local east / south metres.
 class Batch {
@@ -54,11 +64,17 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     fountain.group.position.set(11,0,-17);
     root.add(fountain.group);
   }
-  const city = (hi ? hiCity : j ? jakarta : surabaya) as unknown as City;
+  const city = ({ 'jakarta-hi': hiCity, 'jakarta-scbd': jakarta, 'surabaya-tunjungan': surabaya,
+    'malang-kayutangan': kayutangan, 'malang-veteran': veteran, 'jogja-malioboro': malioboro })[circuit.id] as unknown as City;
   root.add(buildTrackRoadMesh(circuit, spline).group);
   const solid = (color: string) => new THREE.MeshStandardMaterial({ color });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000,4000), solid(j ? '#718479' : '#aca390'));
+  // Malang and Yogyakarta: warmer ground, painted ruko at every height, no glass curtain walls.
+  const district = circuit.cityId === 'malang' || circuit.cityId === 'jogja';
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000,4000),
+    solid(j ? '#718479' : circuit.id === 'malang-veteran' ? '#8c9474' : district ? '#978a76' : '#aca390'));
+  (ground.material as THREE.MeshStandardMaterial).map = getGroundTexture();
   ground.rotation.x = -Math.PI/2;
+  ground.receiveShadow = true;
   ground.position.y = -0.42;
   root.add(ground);
   const park = new Batch(), water = new Batch(), streets = new Batch();
@@ -74,8 +90,7 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     }
   }
   streets.add(root,solid('#565b5f'));
-  const walls = Array.from({length:6},()=>new Batch());
-  const roofs = [new Batch(),new Batch()];
+  const roofs = [new Batch(),new Batch(),new Batch(),new Batch()];
   const finishes = [
     createSkyscraperFacadeTexture('#39617A','#92ADBE',0.2,2),
     createSkyscraperFacadeTexture('#274F5A','#CDB794',0.18,4),
@@ -83,7 +98,10 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     createColonialFacadeTexture('#D7BA98','#50413C',3),
     createSkyscraperFacadeTexture('#507989','#5d7483',0.05,11),
     createSkyscraperFacadeTexture('#738997','#e5e0d4',0.07,13),
+    ...(district ? [['#CFE0D8','#2F5B52'],['#F0C3AC','#6B3B34'],['#BFD3E6','#2C4A6B'],['#EBD590','#4D5A33']]
+      .map(([wall,shutter],i)=>createColonialFacadeTexture(wall!,shutter!,i+4)) : []),
   ];
+  const walls = finishes.map(()=>new Batch());
   // Sample a sparse spatial index once. Only detail frontages visible from the road.
   const cells = new Map<string, THREE.Vector2[]>();
   for (let i = 0; i < spline.length; i += 12) {
@@ -96,6 +114,8 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
   const details: [THREE.Matrix4, string][] = [];
   const fixture = new THREE.Object3D();
   const windows = new Batch();
+  // One instanced board per shop variant: hundreds of facades share a handful of textures.
+  const shopBoards = new Map<string, THREE.Matrix4[]>();
   function frontage(a: [number,number], b: [number,number], h: number, id: number, tower: boolean) {
     const x = (a[0]+b[0])/2, z = (a[1]+b[1])/2;
     const width = Math.hypot(b[0]-a[0],b[1]-a[1]);
@@ -123,15 +143,16 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     const accent = tower ? '#b4c6cc' : '#f5e3be';
     // Street-level commercial strips, aligned to the outward wall normal.
     if(width>8 && distance<33 && id%3!==1 && h>6){
-      const shops=['KEDAI KOPI','APOTEK','SOTO AYAM','TOKO BUKU','BAKMI','ROTI BAKAR'];
-      const idx=(id+Math.floor(width))%shops.length;
-      const map=createSignTexture(shops[idx]!,j?'JAKARTA':'SURABAYA',{
-        style:'heritage',bg:['#65342b','#146049','#974228','#213649'][idx%4]!,
-        fg:'#ffefca',width:512,height:128});
-      const sign=new THREE.Mesh(new THREE.PlaneGeometry(6,1.5),new THREE.MeshBasicMaterial({map}));
-      sign.rotation.y=Math.atan2(tz*side,-tx*side);
-      sign.position.set(x+tz*side*.62,4.72,z-tx*side*.62);
-      root.add(sign);
+      const idx=(id+Math.floor(width))%SHOPS.length;
+      fixture.rotation.y=Math.atan2(tz*side,-tx*side);
+      fixture.position.set(x+tz*side*.62,4.72,z-tx*side*.62);
+      fixture.scale.set(1,1,1);
+      fixture.updateMatrix();
+      const key=idx+'|'+SHOP_COLORS[idx%4];
+      const boards=shopBoards.get(key) ?? [];
+      boards.push(fixture.matrix.clone());
+      shopBoards.set(key,boards);
+      fixture.rotation.y=Math.atan2(-tz,tx);
       box(0,4.72,.32,6.15,1.6,.53,'#273137');
     }
     // Recessed glazing, piers and projecting rain canopies.
@@ -170,7 +191,9 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
   }
   const landmarks = /^(Pacific Place Mall|Equity Tower|Bursa Efek Jakarta|Gedung Artha Graha|Pacific Century Place|Tunjungan Hotel|Gedung Grahadi|Museum Surabaya|Balai Pemuda|Pasar Tunjungan|DoubleTree)/;
   if (hi) addHiLandmarks(details);
+  const dressing = DRESSING[circuit.id];
   city.buildings.forEach(([height,ring,name],id) => {
+    if (name && dressing?.replaces?.test(name)) return;
     if (hi && name === 'Wisma Nusantara') return;
     if (hi && name === 'Grand Hyatt Jakarta') height = 22;
     // Attach a sign to an actual long facade facing the closest racing street.
@@ -222,9 +245,10 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     }
     const tower=height>=24 || j;
     const finish = hi && name === 'Menara BCA' ? 0 : hi && name === 'The Plaza' ? 1 :
-      hi && name === 'Mandarin Oriental' ? 4 : tower ? (id%4<2?id%2:4+id%2) : 2+id%2;
+      hi && name === 'Mandarin Oriental' ? 4 : district ? [2,3,6,7,8,9][id%6]! :
+      tower ? (id%4<2?id%2:4+id%2) : 2+id%2;
     const wall=walls[finish]!;
-    roofs[tower?0:1]!.fill(ring,height);
+    roofs[tower?0:district?[1,2,1,3][id%4]!:1]!.fill(ring,height);
     for(let i=0;i<ring.length;i++){
       const a=ring[i]!, b=ring[(i+1)%ring.length]!;
       frontage(a,b,height,id,tower);
@@ -235,21 +259,28 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     }
   });
   if(windows.xyz.length) windows.add(root,shopGlass());
-  const architecture = new THREE.InstancedMesh(new THREE.BoxGeometry(),solid('#ffffff'),details.length);
-  details.forEach(([matrix,color],i)=>{
-    architecture.setMatrixAt(i,matrix);
-    architecture.setColorAt(i,new THREE.Color(color));
-  });
-  architecture.receiveShadow=true;
-  root.add(architecture);
+  for (const [key,boards] of shopBoards) {
+    const [idx,bg]=key.split('|');
+    const map=createSignTexture(SHOPS[Number(idx)]!,circuit.city.toUpperCase(),{
+      style:'heritage',bg:bg!,fg:'#ffefca',width:512,height:128});
+    const signs=new THREE.InstancedMesh(new THREE.PlaneGeometry(6,1.5),new THREE.MeshBasicMaterial({map}),boards.length);
+    boards.forEach((matrix,i)=>signs.setMatrixAt(i,matrix));
+    root.add(signs);
+  }
+  addTiled(root,new THREE.BoxGeometry(),solid('#ffffff'),details,false,true);
   walls.forEach((wall,i)=>{
     const {map,emissiveMap}=finishes[i]!;
     wall.add(root,new THREE.MeshStandardMaterial({map,emissiveMap,emissive:0xffdb9a,
       emissiveIntensity:0.38,roughness:i<2?0.32:0.78,metalness:i<2?0.22:0}));
   });
   roofs[0]!.add(root,solid('#899196'));
-  roofs[1]!.add(root,solid('#a65d48'));
+  ['#a65d48','#874536','#8d9391'].forEach((color,i)=>{
+    if(roofs[i+1]!.xyz.length) roofs[i+1]!.add(root,solid(color));
+  });
 
+  const kit = new Kit(root, circuit, spline, city);
+  // A verge offset from one stretch can land on another at corners and roundabouts.
+  const onRoad=(obj:THREE.Object3D,margin=8.4)=>kit.distanceToTrack(obj.position.x,obj.position.z)<margin;
   // Verge furniture follows actual chainage, independently of the map origin.
   const count=Math.floor(spline.length/25);
   const dummy=new THREE.Object3D();
@@ -267,11 +298,13 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     const clearPlaza=hi && Math.hypot(center.x-11,center.z+17)<118;
     dummy.scale.setScalar(1);
     placeOnSpline(dummy,spline,s,side*9.15,3.2);
+    if(onRoad(dummy)) dummy.scale.setScalar(0);
     dummy.updateMatrix(); poles.setMatrixAt(i,dummy.matrix);
     dummy.position.y+=3.2; dummy.updateMatrix(); lights.setMatrixAt(i,dummy.matrix);
     const size=0.85+0.36*Math.sin(i*17.3)**2;
     placeOnSpline(dummy,spline,s+10,side*9.8,2.13);
-    if(clearPlaza) dummy.scale.setScalar(0);
+    const hideTree=clearPlaza || onRoad(dummy);
+    dummy.scale.setScalar(hideTree?0:1);
     dummy.updateMatrix(); trunks.setMatrixAt(i,dummy.matrix);
     const origin=dummy.position.clone();
     for(let k=0;k<5;k++){
@@ -280,7 +313,7 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       dummy.position.copy(origin).add(new THREE.Vector3(radius*Math.cos(angle),2.5+(k===4?1.35:0.38*Math.sin(angle)),radius*Math.sin(angle)));
       dummy.rotation.set(0.13,angle,0.17);
       dummy.scale.set(size,size,size);
-      if(clearPlaza) dummy.scale.setScalar(0);
+      if(hideTree) dummy.scale.setScalar(0);
       dummy.updateMatrix();
       foliage.setMatrixAt(i*5+k,dummy.matrix);
       foliage.setColorAt(i*5+k,new THREE.Color(!j && i%6===0 ? ['#cc7c97','#edacc0','#df8c99'][k%3]! : palette[(i+k)%5]!));
@@ -289,6 +322,16 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
   foliage.castShadow=true;
   foliage.receiveShadow=true;
   root.add(foliage,trunks,poles,lights);
+  // Each street lamp smears across the near lane while the road is wet.
+  const streak=createWetStreak('#ffbd6e',1.5,9);
+  const wet=new THREE.InstancedMesh(streak.geometry,streak.material,count*2);
+  for(let i=0;i<count*2;i++){
+    placeOnSpline(dummy,spline,(i+.5)*spline.length/(2*count)-3,(i%2?1:-1)*5.4,.03);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix(); wet.setMatrixAt(i,dummy.matrix);
+  }
+  wet.visible=false;
+  root.add(wet);
   // Trackside marshals, spectators and alternating safety panels at braking zones.
   const crowd: [THREE.Matrix4,string][]=[];
   const rail: [THREE.Matrix4,string][]=[];
@@ -296,6 +339,11 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       w:number,h:number,d:number,color:string){
     dummy.scale.set(w,h,d);
     placeOnSpline(dummy,spline,s,lateral,height);
+    // Long straight segments cut the inside of tight bends, so test both ends too.
+    for(const end of [-d/2,0,d/2]){
+      const x=dummy.position.x+Math.sin(dummy.rotation.y)*end, z=dummy.position.z+Math.cos(dummy.rotation.y)*end;
+      if(kit.distanceToTrack(x,z)<7.6) return;
+    }
     dummy.updateMatrix();
     batch.push([dummy.matrix.clone(),color]);
   }
@@ -326,7 +374,7 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
         style:'heritage',width:256,height:192,bg:'#ffda42',fg:'#111927'});
       const marker=new THREE.Mesh(new THREE.PlaneGeometry(2.25,1.65),new THREE.MeshBasicMaterial({map}));
       placeOnSpline(marker,spline,s+18-distance,outside*8.25,1.45,Math.PI);
-      root.add(marker);
+      if(!onRoad(marker,7.6)) root.add(marker);
     }
   }
   // Planter edges, low hedges and steel pedestrian fences.
@@ -342,18 +390,8 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
       for(let k=-6;k<=6;k++) furniture(rail,at+k*.58,side*8.48,.68,.065,1,.065,'#355853');
     }
   }
-  for(const batch of [rail,crowd]){
-    if(!batch.length)continue;
-    const geo=batch===rail?new THREE.BoxGeometry():new THREE.SphereGeometry(.5,7,5);
-    const objects=new THREE.InstancedMesh(geo,solid('#ffffff'),batch.length);
-    batch.forEach(([matrix,color],i)=>{
-      objects.setMatrixAt(i,matrix);
-      objects.setColorAt(i,new THREE.Color(color));
-    });
-    objects.castShadow=true;
-    objects.receiveShadow=true;
-    root.add(objects);
-  }
+  addTiled(root,new THREE.BoxGeometry(),solid('#ffffff'),rail);
+  addTiled(root,new THREE.SphereGeometry(.5,7,5),solid('#ffffff'),crowd);
   for(const sector of circuit.sectors){
     const s=sector.sStart+36;
     const sign=createSignTexture(sector.name.toUpperCase(),circuit.city.toUpperCase(),{style:'rppj-green',width:512,height:144});
@@ -361,13 +399,19 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline): W
     const pole=new THREE.Mesh(new THREE.CylinderGeometry(.1,.14,6.3,8),solid('#626d71'));
     placeOnSpline(board,spline,s,-5.2,6.5,Math.PI);
     placeOnSpline(pole,spline,s,-8.5,3.15);
-    root.add(board,pole);
+    // The overhead board stays; a post that would stand in another lane is dropped.
+    root.add(board);
+    if(!onRoad(pole)) root.add(pole);
   }
+  const animate = [dressing?.build(kit), buildTrackside(kit)];
+  kit.flush();
   return {root,popUpPieces:[],update(_dt,_elapsed,_s,_pos,weather){
+    for (const tick of animate) tick?.(_elapsed);
     fountain?.anim.jets.forEach((jet,i)=>{
       jet.scale.y=(jet.userData.baseScaleY ?? 1)*(0.8+0.27*Math.sin(_elapsed*3+i*0.6));
     });
     lamp.emissiveIntensity=weather==='heat42'?0.22:1.6;
+    wet.visible=weather==='rain';
   },dispose(){
     root.traverse(obj=>{
       if(!(obj instanceof THREE.Mesh))return;

@@ -1,4 +1,5 @@
 import {
+  CIRCUITS,
   DEFAULT_UNLOCKED_VEHICLES,
   VEHICLES_BY_ID,
   computeMedalForTime,
@@ -76,8 +77,12 @@ const MEDAL_ORDER: Record<MedalTier, number> = {
   gacor: 4,
 };
 
+function perCircuit<T>(value: (id: CircuitId) => T): Record<CircuitId, T> {
+  return Object.fromEntries(CIRCUITS.map(c => [c.id, value(c.id)])) as Record<CircuitId, T>;
+}
+
 function createSeedLeaderboards(): Record<CircuitId, LocalLeaderboardEntry[]> {
-  return { 'jakarta-hi': [], 'jakarta-scbd': [], 'surabaya-tunjungan': [] };
+  return perCircuit(() => []);
 
 }
 
@@ -97,11 +102,7 @@ function createDefaultProfile(): PlayerProfile {
     },
     completedMissions: [],
     bestTimesMs: {},
-    bestMedals: {
-      'jakarta-hi': 'none',
-      'jakarta-scbd': 'none',
-      'surabaya-tunjungan': 'none',
-    },
+    bestMedals: perCircuit(() => 'none'),
     localLeaderboard: createSeedLeaderboards(),
     racesCompleted: 0,
     wins: 0,
@@ -429,7 +430,7 @@ export class ProgressionStore {
           : fallback.selectedVehicle;
 
       const selectedCircuit: CircuitId =
-        parsed.selectedCircuit === 'jakarta-hi' ? 'jakarta-hi' : parsed.selectedCircuit === 'surabaya-tunjungan' ? 'surabaya-tunjungan' : 'jakarta-scbd';
+        CIRCUITS.find(c => c.id === parsed.selectedCircuit)?.id ?? 'jakarta-scbd';
 
       const selectedWeather: WeatherId =
         parsed.selectedWeather === 'rain' || parsed.selectedWeather === 'heat42'
@@ -439,19 +440,10 @@ export class ProgressionStore {
       const teamCity: CityId = parsed.teamCity === 'surabaya' ? 'surabaya' : 'jakarta';
 
       const seedBoards = createSeedLeaderboards();
-      const localLeaderboard: Record<CircuitId, LocalLeaderboardEntry[]> = {
-        'jakarta-hi': parsed.localLeaderboard?.['jakarta-hi'] ?? [],
-        'jakarta-scbd':
-          Array.isArray(parsed.localLeaderboard?.['jakarta-scbd']) &&
-          parsed.localLeaderboard!['jakarta-scbd']!.length > 0
-            ? parsed.localLeaderboard!['jakarta-scbd']!
-            : seedBoards['jakarta-scbd'],
-        'surabaya-tunjungan':
-          Array.isArray(parsed.localLeaderboard?.['surabaya-tunjungan']) &&
-          parsed.localLeaderboard!['surabaya-tunjungan']!.length > 0
-            ? parsed.localLeaderboard!['surabaya-tunjungan']!
-            : seedBoards['surabaya-tunjungan'],
-      };
+      const localLeaderboard = perCircuit((id) => {
+        const saved = parsed.localLeaderboard?.[id];
+        return Array.isArray(saved) && saved.length > 0 ? saved : seedBoards[id];
+      });
 
       return {
         handle: typeof parsed.handle === 'string' && parsed.handle.trim() ? parsed.handle : fallback.handle,
@@ -482,11 +474,7 @@ export class ProgressionStore {
           parsed.bestTimesMs && typeof parsed.bestTimesMs === 'object'
             ? { ...parsed.bestTimesMs }
             : {},
-        bestMedals: {
-          'jakarta-hi': parsed.bestMedals?.['jakarta-hi'] ?? 'none',
-          'jakarta-scbd': parsed.bestMedals?.['jakarta-scbd'] ?? 'none',
-          'surabaya-tunjungan': parsed.bestMedals?.['surabaya-tunjungan'] ?? 'none',
-        },
+        bestMedals: perCircuit((id) => parsed.bestMedals?.[id] ?? 'none'),
         localLeaderboard,
         racesCompleted: typeof parsed.racesCompleted === 'number' ? parsed.racesCompleted : 0,
         wins: typeof parsed.wins === 'number' ? parsed.wins : 0,

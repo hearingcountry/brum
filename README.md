@@ -6,7 +6,9 @@
 
 [Lintasan geografis aktif dan sumber data](scripts/geo/README.md) · © OpenStreetMap contributors. Deskripsi rute arcade lama di bawah adalah arsip desain.
 
-**Balapan Jalanan 3D Browser Khas Indonesia — Jakarta SCBD × Surabaya Tunjungan**
+Enam lintasan aktif (2 lap): Jakarta SCBD 1,89 km · Bundaran HI 1,83 km · Surabaya Tunjungan 3,34 km · Malang Kayutangan 2,39 km · Malang Veteran–Kampus UB 3,30 km · Jogja Malioboro 3,22 km.
+
+**Balapan Jalanan 3D Browser Khas Indonesia — Jakarta · Surabaya · Malang · Yogyakarta**
 
 *Perpaduan **Rumble Racing** (aerial stunts & chaos) × **Crash Team Racing (CTR)** (3-stage power-slide drift & Blue Fire) × **Asphalt** (3-tier Nitro, barrel rolls & 360 takedowns) dalam balutan gaya visual **Comic Pop-Up Diorama** 60 FPS di browser.*
 
@@ -161,7 +163,7 @@ Mendukung **Keyboard**, **Gamepad**, dan **Mobile Touch Controls** (otomatis tam
 | Drift Boost / 3-Tier Nitro | `Shift` | Saat Drift = CTR Boost · Normal = Nitro (**2× penuh = Shockwave**) |
 | Pakai Item (`Paket COD`) | `E` (`S + E` ke belakang) | Drop Gas Melon / Jukir Gaib ke belakang dengan `S + E` |
 | Klakson Telolet Basuri | `H` | Mainkan melodi Basuri 6-nada kapan saja |
-| Ganti Kamera / Sinematik | `C` / `V` | `chase` / `far` / `bumper` / `cinematic` |
+| Ganti Kamera / Sinematik | `C` / `V` | `chase` / `far` / `bumper` (pandangan pengemudi) / `cinematic` |
 | Reset ke Trek / Mute / Pause | `R` / `M` / `Esc` atau `P` | `R` langsung kembalikan kendaraan ke tengah jalan |
 
 ---

@@ -1064,3 +1064,75 @@ export function createBillboardSliceTexture(
 
   return tex;
 }
+
+const wetStreaks = new Map<string, THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>>();
+
+/** Additive smear of a lamp on wet asphalt, lying flat with its length along local Z. */
+export function createWetStreak(color: string, width: number, length: number): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> {
+  const key = `${color}|${width}|${length}`;
+  let proto = wetStreaks.get(key);
+  if (!proto) {
+    const canvas = createOffscreenCanvas(64, 128);
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.translate(32, 64);
+      ctx.scale(1, 2);
+      const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 32);
+      glow.addColorStop(0, 'rgba(255,255,255,1)');
+      glow.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(-32, -32, 64, 64);
+      // Ripples break the smear the way standing water does.
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      for (let y = -30; y < 30; y += 3.5) ctx.fillRect(-32, y + Math.sin(y * 7) * 1.2, 64, 1);
+    }
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    sharedTextures.add(map);
+    const geometry = new THREE.PlaneGeometry(width, length);
+    geometry.rotateX(-Math.PI / 2);
+    proto = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+      map, color, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending,
+      polygonOffset: true, polygonOffsetFactor: -2,
+    }));
+    wetStreaks.set(key, proto);
+  }
+  return proto.clone();
+}
+
+let cachedGround: THREE.CanvasTexture | null = null;
+
+/** Near-white mottled paving, tiled every 16 m on the 4 km ground plane so open land is not one flat colour. */
+export function getGroundTexture(): THREE.CanvasTexture {
+  if (cachedGround) return cachedGround;
+  const size = 256;
+  const canvas = createOffscreenCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const rand = mulberry32(20261227);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 700; i++) {
+      // Kept inside the tile so no blotch is cut at a seam.
+      const r = 2 + rand() * 14;
+      ctx.fillStyle = `rgba(40,34,20,${0.03 + rand() * 0.05})`;
+      ctx.beginPath();
+      ctx.arc(r + rand() * (size - 2 * r), r + rand() * (size - 2 * r), r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(40,34,20,0.09)';
+    for (let i = 0; i < size; i += 64) {
+      ctx.fillRect(i, 0, 2, size);
+      ctx.fillRect(0, i, size, 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(250, 250);
+  tex.anisotropy = 4;
+  cachedGround = tex;
+  sharedTextures.add(tex);
+  return tex;
+}

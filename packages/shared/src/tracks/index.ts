@@ -7,17 +7,22 @@ export { JAKARTA_SCBD_CIRCUIT } from './jakarta-scbd.js';
 export { SURABAYA_TUNJUNGAN_CIRCUIT } from './surabaya-tunjungan.js';
 
 import { geographicCircuit } from './geographic.js';
+import { KAYUTANGAN_CIRCUIT, VETERAN_CIRCUIT, MALIOBORO_CIRCUIT } from './districts.js';
 export const HI = geographicCircuit({ ...JAKARTA_BASE, id: 'jakarta-hi' });
 
 export const CIRCUITS: readonly CircuitDef[] = [
   JAKARTA_SCBD_CIRCUIT, HI,
   SURABAYA_TUNJUNGAN_CIRCUIT,
+  KAYUTANGAN_CIRCUIT, VETERAN_CIRCUIT, MALIOBORO_CIRCUIT,
 ];
 
 export const CIRCUITS_BY_ID: Record<CircuitId, CircuitDef> = {
   'jakarta-hi': HI,
   'jakarta-scbd': JAKARTA_SCBD_CIRCUIT,
   'surabaya-tunjungan': SURABAYA_TUNJUNGAN_CIRCUIT,
+  'malang-kayutangan': KAYUTANGAN_CIRCUIT,
+  'malang-veteran': VETERAN_CIRCUIT,
+  'jogja-malioboro': MALIOBORO_CIRCUIT,
 };
 
 const splineCache = new Map<CircuitId, TrackSpline>();

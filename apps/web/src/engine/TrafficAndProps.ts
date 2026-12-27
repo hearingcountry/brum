@@ -181,7 +181,9 @@ export class TrafficAndPropsManager {
         { kind: 'ojol-npc', sFrac: 0.54, lat: -2.1, speed: 22.8, color: '#00AA13' },
         { kind: 'ojol-npc', sFrac: 0.72, lat: 2.7, speed: 21.5, color: '#00AA13' },
       ];
-      specs.forEach((sp, idx) => this.spawnNpc(`npc-sby-${idx}`, sp, len, circuit, spline));
+      // Suroboyo Bus only runs in Surabaya; Malang and Yogyakarta keep the angkot and ojol.
+      specs.filter(sp => circuit.cityId === 'surabaya' || sp.kind !== 'suroboyo-bus')
+        .forEach((sp, idx) => this.spawnNpc(`npc-sby-${idx}`, sp, len, circuit, spline));
     }
   }
 

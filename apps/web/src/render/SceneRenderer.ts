@@ -16,6 +16,8 @@ import type {
   WorldTrackBuild,
 } from '../contracts';
 import { buildGeographicCity } from './tracks/buildGeographicCity';
+import { createWetStreak } from './materials/paperMaterials';
+import { buildCockpit, type Cockpit } from './vehicles/buildCockpit';
 
 import {
   buildVehicleMesh,
@@ -46,6 +48,14 @@ const TIER_MAX_HEIGHT: Record<ConcreteTier, number> = {
   '360p': 360,
 };
 
+/** Volcanoes seen from each city as [compass bearing, height, half width]. Placement is approximate. */
+const PEAKS: Partial<Record<CircuitDef['cityId'], [number, number, number][]>> = {
+  // Arjuno, Semeru, Kawi, Tengger
+  malang: [[340, 0.085, 34], [125, 0.075, 26], [265, 0.06, 40], [75, 0.035, 45]],
+  // Merapi, Merbabu, Menoreh hills
+  jogja: [[10, 0.09, 30], [345, 0.06, 28], [280, 0.028, 55]],
+};
+
 const SKY_VERT = /* glsl */ `
   varying vec3 vLocalDir;
   varying vec2 vUv;
@@ -69,6 +79,8 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 uSunDir;
   uniform float uWeatherDarken;
   uniform float uWarmBoost;
+  // Mountains on the horizon: compass bearing, height, half width. Zero height = none.
+  uniform vec3 uPeaks[4];
 
   varying vec3 vLocalDir;
   varying vec2 vUv;
@@ -106,6 +118,20 @@ const SKY_FRAG = /* glsl */ `
     // Seamless blend into warm atmospheric horizon fog
     float horizonFog = 1.0 - smoothstep(-0.03, 0.14, h);
     col = mix(col, uFogColor, horizonFog);
+
+    // The dome sits 40 m low, so eye level is near h = 0.045.
+    float bearing = atan(dir.x, -dir.z);
+    float peak = 0.0;
+    for (int i = 0; i < 4; i++) {
+      float off = bearing - uPeaks[i].x;
+      float d = abs(atan(sin(off), cos(off))) / max(uPeaks[i].z, 0.01);
+      peak = max(peak, uPeaks[i].y * pow(max(0.0, 1.0 - d), 1.5));
+    }
+    if (peak > 0.0) {
+      peak += (0.0025 * sin(bearing * 37.0) + 0.0015 * sin(bearing * 89.0)) * smoothstep(0.0, 0.02, peak);
+      float rock = smoothstep(0.046 + peak, 0.043 + peak, h);
+      col = mix(col, mix(uFogColor, vec3(0.16, 0.25, 0.40), 0.5 - 0.3 * uWeatherDarken), rock);
+    }
 
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
@@ -193,6 +219,7 @@ export class SceneRenderer {
   private readonly racerRigs = new Map<string, VehicleVisualRig>();
   private ghostRig: VehicleVisualRig | null = null;
   private ghostVehicleId: VehicleId | null = null;
+  private cockpit: Cockpit | null = null;
 
   private readonly itemBoxMeshes = new Map<string, THREE.Group>();
   private readonly tokenMeshes = new Map<string, THREE.Group>();
@@ -252,6 +279,7 @@ export class SceneRenderer {
       1400,
     );
     this.cameraRig = new CameraRig(this.camera);
+    this.scene.add(this.camera); // so the cockpit parented to it renders
 
     // Sky Dome
     const skyGeo = new THREE.SphereGeometry(960, 28, 18);
@@ -269,6 +297,7 @@ export class SceneRenderer {
         uSunDir: { value: this.sunDir.clone() },
         uWeatherDarken: { value: 0 },
         uWarmBoost: { value: 0 },
+        uPeaks: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) },
       },
       side: THREE.BackSide,
       depthWrite: false,
@@ -414,6 +443,12 @@ export class SceneRenderer {
 
     // Stand all buildings & landmarks solid at full architectural scale immediately (no pop-up toy folding!)
     this.standAllLandmarksFullScale();
+
+    const peaks = PEAKS[circuit.cityId] ?? [];
+    (this.skyMat.uniforms.uPeaks!.value as THREE.Vector3[]).forEach((v, i) => {
+      const [bearing, height, halfWidth] = peaks[i] ?? [0, 0, 0];
+      v.set(THREE.MathUtils.degToRad(bearing), height, THREE.MathUtils.degToRad(halfWidth));
+    });
 
     // Load Sky Artwork onto seamless dome
     this.loadSkyTexture(circuit.skyImage);
@@ -755,10 +790,17 @@ export class SceneRenderer {
           rig.dispose();
         }
         rig = buildVehicleMesh(racer.vehicleId);
+        const streak = createWetStreak('#ff3a26', 1.8, 6);
+        streak.name = 'wet-streak';
+        streak.position.z = -3.6;
+        rig.root.add(streak);
         this.dynamicRoot.add(rig.root);
         this.racerRigs.set(racer.id, rig);
       }
       rig.updateRig(racer, dt, t);
+      const streak = rig.root.getObjectByName('wet-streak')!;
+      streak.visible = state.weatherId === 'rain' && racer.grounded;
+      streak.position.y = 0.03 - rig.root.position.y;
     }
     for (const [id, rig] of this.racerRigs) {
       if (!activeRacerIds.has(id)) {
@@ -828,7 +870,7 @@ export class SceneRenderer {
         this.dynamicRoot.add(mesh);
         this.tokenMeshes.set(tok.id, mesh);
       }
-      mesh.visible = tok.active;
+      mesh.visible = tok.active && this.isNear(tok.pos);
       if (tok.active) {
         mesh.position.set(
           tok.pos.x,
@@ -850,7 +892,7 @@ export class SceneRenderer {
         this.dynamicRoot.add(mesh);
         this.destructibleMeshes.set(d.id, mesh);
       }
-      mesh.visible = d.intact;
+      mesh.visible = d.intact && this.isNear(d.pos);
     }
 
     // 6. Sync Flying Active Debris
@@ -871,7 +913,7 @@ export class SceneRenderer {
     }
     for (const [id, mesh] of this.debrisMeshes) {
       if (!activeDebrisIds.has(id)) {
-        this.dynamicRoot.remove(mesh);
+        this.drop(mesh);
         this.debrisMeshes.delete(id);
       }
     }
@@ -938,7 +980,7 @@ export class SceneRenderer {
     }
     for (const [id, mesh] of this.projectileMeshes) {
       if (!activeProjIds.has(id)) {
-        this.dynamicRoot.remove(mesh);
+        this.drop(mesh);
         this.projectileMeshes.delete(id);
       }
     }
@@ -971,7 +1013,7 @@ export class SceneRenderer {
     }
     for (const [id, mesh] of this.trapMeshes) {
       if (!activeTrapIds.has(id)) {
-        this.dynamicRoot.remove(mesh);
+        this.drop(mesh);
         this.trapMeshes.delete(id);
       }
     }
@@ -997,13 +1039,51 @@ export class SceneRenderer {
     }
     for (const [id, mesh] of this.npcMeshes) {
       if (!activeNpcIds.has(id)) {
-        this.dynamicRoot.remove(mesh);
+        this.drop(mesh);
         this.npcMeshes.delete(id);
       }
     }
   }
 
+  /** The bumper camera is the driver's view: swap the player's model for its controls. */
+  private syncCockpit(state: RaceRuntimeState): void {
+    const player = state.racers[state.playerIndex];
+    if (!player) return;
+    const on = state.phase === 'racing' && this.cameraRig.getMode() === 'bumper';
+    const rig = this.racerRigs.get(player.id);
+    if (rig) rig.root.visible = !on;
+    if (on && this.cockpit?.vehicleId !== player.vehicleId) {
+      this.removeCockpit();
+      this.cockpit = buildCockpit(player.vehicleId);
+      this.camera.add(this.cockpit.root);
+    }
+    if (!this.cockpit) return;
+    this.cockpit.root.visible = on;
+    // Narrow portrait screens squeeze the frame instead of cropping it away.
+    this.cockpit.root.scale.x = Math.min(1, this.camera.aspect / 1.7);
+    this.cockpit.update(player.steerVisual ?? 0);
+  }
+
+  private removeCockpit(): void {
+    if (!this.cockpit) return;
+    this.camera.remove(this.cockpit.root);
+    this.cockpit.dispose();
+    this.cockpit = null;
+  }
+
+  /** Small street props are a few pixels beyond this, but each still costs several draw calls. */
+  private isNear(p: { x: number; z: number }): boolean {
+    return (p.x - this.camera.position.x) ** 2 + (p.z - this.camera.position.z) ** 2 < 180 * 180;
+  }
+
+  /** Also frees GPU buffers; a geometry still shared with a live mesh is simply uploaded again. */
+  private drop(obj: THREE.Object3D): void {
+    this.dynamicRoot.remove(obj);
+    obj.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+  }
+
   private clearDynamicEntities(): void {
+    this.removeCockpit();
     for (const rig of this.racerRigs.values()) {
       this.dynamicRoot.remove(rig.root);
       rig.dispose();
@@ -1018,7 +1098,7 @@ export class SceneRenderer {
     }
 
     const clearMap = (map: Map<string, THREE.Object3D>) => {
-      for (const obj of map.values()) this.dynamicRoot.remove(obj);
+      for (const obj of map.values()) this.drop(obj);
       map.clear();
     };
     clearMap(this.itemBoxMeshes);
@@ -1055,6 +1135,7 @@ export class SceneRenderer {
 
     // 2. Update Dynamic Camera Rig
     const camFx = this.cameraRig.update(state, animDt, this.elapsedSec);
+    this.syncCockpit(state);
 
     // 3. Center sky dome & tight shadow frustum 14m ahead of player (snapped to 1m grid!)
     const player = state.racers[state.playerIndex] ?? state.racers[0];

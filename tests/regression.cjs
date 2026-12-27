@@ -99,7 +99,8 @@ test('Manual gas, auto gas and brake priority across input devices', () => {
   assert.equal(resolvePedals(false, false, false, 0.6, 0).throttle, 0.6);
 });
 
-for (const [circuitId, weatherId] of [['jakarta-hi', 'dusk'], ['jakarta-scbd', 'rain'], ['surabaya-tunjungan', 'dusk']]) {
+for (const [circuitId, weatherId] of [['jakarta-hi', 'dusk'], ['jakarta-scbd', 'rain'], ['surabaya-tunjungan', 'dusk'],
+  ['malang-kayutangan', 'rain'], ['malang-veteran', 'heat42'], ['jogja-malioboro', 'dusk']]) {
   test(circuitId + ' completes two laps with seven rivals and an exact PB replay', async () => {
     const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
     const { AiRacerManager } = load('apps/web/src/engine/AiRacer.ts');
@@ -129,7 +130,8 @@ for (const [circuitId, weatherId] of [['jakarta-hi', 'dusk'], ['jakarta-scbd', '
 
 test('Geographic laps use local metres, stay near OSM and close cleanly', () => {
   const { getTrackSpline } = load('packages/shared/src/tracks/index.ts');
-  for (const [id, prefix] of [['jakarta-hi', 'hi'], ['jakarta-scbd', 'jkt'], ['surabaya-tunjungan', 'sby']]) {
+  for (const [id, prefix] of [['jakarta-hi', 'hi'], ['jakarta-scbd', 'jkt'], ['surabaya-tunjungan', 'sby'],
+    ['malang-kayutangan', 'kyt'], ['malang-veteran', 'vet'], ['jogja-malioboro', 'mlb']]) {
     const { raw } = load('packages/shared/src/tracks/' + prefix + '-line.ts').default;
     const spline = getTrackSpline(id);
     for (const feature of [...spline.circuit.ramps,...spline.circuit.boostPads]) {

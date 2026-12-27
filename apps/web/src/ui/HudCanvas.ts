@@ -457,7 +457,8 @@ export class HudCanvas {
     compact: boolean,
   ): void {
     const cx = w * 0.5;
-    const topY = compact ? 12 : 18;
+    // Portrait phones: the side panels meet in the middle, so the slot sits below them.
+    const topY = w < 600 ? 74 : compact ? 12 : 18;
     const boxSize = compact ? 50 : 58;
     const ix = cx - boxSize * 0.5;
     const itemDef = player.heldItem ? ITEMS_BY_ID[player.heldItem] : null;
@@ -1596,7 +1597,8 @@ export class HudCanvas {
     h: number,
     remaining01: number,
   ): void {
-    const label = circuitId === 'surabaya-tunjungan' ? 'GASPOL REK!' : 'GASPOL!';
+    const label = circuitId === 'surabaya-tunjungan' ? 'GASPOL REK!' : circuitId.startsWith('malang') ? 'GASPOL KER!'
+      : circuitId === 'jogja-malioboro' ? 'GASPOL LUR!' : 'GASPOL!';
     const progress = 1 - remaining01;
     const scale = progress < 0.18 ? 0.82 + (progress / 0.18) * 0.24 : 1.06 - (progress - 0.18) * 0.08;
     const alpha = remaining01 < 0.3 ? clamp(remaining01 / 0.3, 0, 1) : 1;
