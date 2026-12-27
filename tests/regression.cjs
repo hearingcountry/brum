@@ -767,3 +767,140 @@ test('Race mode: Arcade keeps hop, nitro and item working for direct input, and 
   assert.ok(nitroed, 'Arcade nitro');
   assert.ok(itemUsed, 'Arcade item');
 });
+
+// P3-05 · records and ghosts per mode. Arcade keys are the legacy plain ids; everything else gets a longer key.
+function storageMock(seed = {}) {
+  const values = new Map(Object.entries(seed));
+  global.window = { localStorage: {
+    getItem: k => (values.has(k) ? values.get(k) : null), setItem: (k, v) => values.set(k, String(v))
+  }};
+  return values;
+}
+
+test('P3-05 record keys: Arcade keeps its plain circuit id, and mode, laps or geometry each give a distinct key', () => {
+  const { recordKey } = load('apps/web/src/storage/ProgressionStore.ts');
+  const { CIRCUITS } = load('packages/shared/src/tracks/index.ts');
+  for (const c of CIRCUITS) assert.equal(recordKey(c.id), c.id, `${c.id} Arcade key is the legacy id`);
+  assert.equal(recordKey('formula-fiktif', { mode: 'formula' }), 'formula-fiktif|formula|2lap|geo-v2');
+  const keys = new Set();
+  for (const c of CIRCUITS) for (const mode of ['arcade', 'formula']) for (const laps of [1, 2, 3]) for (const geometry of ['geo-v2', 'geo-v3']) {
+    keys.add(recordKey(c.id, { mode, laps, geometry }));
+  }
+  assert.equal(keys.size, CIRCUITS.length * 12, 'every mode, lap count and geometry has its own key');
+});
+
+test('P3-05 old profile: Arcade bests, medals, leaderboard and ghost load from their legacy keys and are not rewritten', () => {
+  const { ProgressionStore } = load('apps/web/src/storage/ProgressionStore.ts');
+  const id = 'jakarta-scbd';
+  const frames = [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [88733, 1.5, 0, -2, 0.25, 0, 0, 40, 1, 2, 1]];
+  const entry = { handle: '@DriverBrum', vehicleId: 'bajaj-turbo', lapMs: 88733, medal: 'silver', date: '2026-12-27', isPlayer: true };
+  const profile = { handle: '@DriverBrum', xp: 120, coins: 900, unlockedVehicles: ['bajaj-turbo'], selectedVehicle: 'bajaj-turbo',
+    selectedCircuit: id, selectedWeather: 'dusk', teamCity: 'jakarta', cityWarScores: { jakarta: 1, surabaya: 1 },
+    completedMissions: [], bestTimesMs: { [id]: 88733 }, bestMedals: { [id]: 'silver' }, localLeaderboard: { [id]: [entry] },
+    racesCompleted: 1, wins: 1, settings: {} };
+  const stored = { 'brum-profile-geo-v2': JSON.stringify(profile),
+    [`brum-ghost-geo-v2-${id}`]: JSON.stringify({ version: 2, vehicle: 'bajaj-turbo', weather: 'dusk', frames }) };
+  const values = storageMock(stored);
+  try {
+    const store = new ProgressionStore();
+    const p = store.getProfile();
+    assert.equal(p.bestTimesMs[id], 88733);
+    assert.equal(p.bestMedals[id], 'silver');
+    assert.equal(p.localLeaderboard[id][0].lapMs, 88733);
+    assert.equal(p.bestMedals['formula-fiktif'], 'none');
+    assert.deepEqual(store.loadGhost(id, 'bajaj-turbo', 'dusk').map(f => f.timeMs), [0, 88733]);
+    assert.equal(store.loadGhost(id, 'lcgc-scbd', 'dusk'), null, 'other vehicle: no rival');
+    assert.equal(store.loadGhost(id, 'bajaj-turbo', 'rain'), null, 'other weather: no rival');
+    assert.equal(store.loadGhost(id, 'bajaj-turbo', 'dusk', { mode: 'formula' }), null, 'Arcade ghost is not a Formula ghost');
+    // Loading only reads: the stored profile and ghost are exactly as they were.
+    assert.deepEqual([...values.keys()].sort(), Object.keys(stored).sort());
+    for (const k of Object.keys(stored)) assert.equal(values.get(k), stored[k], k);
+  } finally {
+    delete global.window;
+  }
+});
+
+// A full scripted finish with the AI driver, as in the two-lap test above. Returns what recordRaceResult needs.
+async function finishRace(circuitId, mode) {
+  const { RaceEngine } = load('apps/web/src/engine/RaceEngine.ts');
+  const { AiRacerManager } = load('apps/web/src/engine/AiRacer.ts');
+  const engine = new RaceEngine();
+  try {
+    await engine.startRace({ circuitId, mode, vehicleId: 'bajaj-turbo', weatherId: 'dusk', aiCount: 0 });
+    const state = engine.getState();
+    const player = state.racers[state.playerIndex];
+    const driver = new AiRacerManager();
+    driver.reset([player], player);
+    for (let tick = 0; tick < 60 * 400 && state.phase !== 'finished'; tick++) {
+      engine.setInput(driver.computeInput(player, { ...state, player, onEmitToast() {} }, 1 / 60));
+      engine.step(1 / 60);
+    }
+    assert.equal(state.phase, 'finished', `${mode} on ${circuitId} did not finish`);
+    return { mode, circuitId, totalRacers: state.racers.length, laps: state.totalLaps, player: { ...player },
+      finishMs: player.finishTimeMs, ghost: engine.getRecordedGhost() };
+  } finally {
+    engine.dispose();
+  }
+}
+
+function recordFinish(store, run) {
+  return store.recordRaceResult({ circuitId: run.circuitId, player: run.player, totalRacers: run.totalRacers,
+    finishTimeMs: run.finishMs, maxStuntCombo: 0, itemHits: 0, spin360Takedowns: 0, weatherId: 'dusk',
+    ghostFrames: run.ghost, mode: run.mode, laps: run.laps });
+}
+
+test('P3-05 playthrough: Arcade and Formula finishes on formula-fiktif save under their own keys and read back after reload', async () => {
+  const { ProgressionStore, recordKey } = load('apps/web/src/storage/ProgressionStore.ts');
+  const id = 'formula-fiktif';
+  const arcade = await finishRace(id, 'arcade');
+  const formula = await finishRace(id, 'formula');
+  const values = storageMock();
+  try {
+    const store = new ProgressionStore();
+    const arcadeKey = recordKey(id), formulaKey = recordKey(id, { mode: 'formula' });
+    assert.notEqual(arcadeKey, formulaKey);
+    assert.equal(recordFinish(store, arcade).isNewPb, true);
+    assert.equal(store.getProfile().bestTimesMs[arcadeKey], arcade.finishMs);
+    assert.equal(store.getProfile().bestTimesMs[formulaKey], undefined, 'an Arcade finish writes no Formula record');
+    const outcome = recordFinish(store, formula);
+    assert.equal(outcome.previousBestMs, null, 'Formula does not read the Arcade best');
+    assert.equal(outcome.isNewPb, true);
+    assert.equal(outcome.ghostSaved, true);
+    assert.equal(store.getProfile().bestTimesMs[arcadeKey], arcade.finishMs, 'Arcade best untouched by Formula');
+    assert.equal(store.getProfile().bestTimesMs[formulaKey], formula.finishMs);
+    assert.ok(values.has(`brum-ghost-geo-v2-${formulaKey}`), 'Formula ghost under its own key');
+    // Reload: each mode reads its own record and its own ghost.
+    const reloaded = new ProgressionStore();
+    const p = reloaded.getProfile();
+    assert.equal(p.bestTimesMs[arcadeKey], arcade.finishMs);
+    assert.equal(p.bestTimesMs[formulaKey], formula.finishMs);
+    assert.equal(p.localLeaderboard[arcadeKey].length, 1);
+    assert.equal(p.localLeaderboard[formulaKey].length, 1);
+    assert.equal(reloaded.loadGhost(id, 'bajaj-turbo', 'dusk', { mode: 'arcade' }).at(-1).timeMs, arcade.finishMs);
+    assert.equal(reloaded.loadGhost(id, 'bajaj-turbo', 'dusk', { mode: 'formula' }).at(-1).timeMs, formula.finishMs);
+  } finally {
+    delete global.window;
+  }
+});
+
+test('P3-05 ghost playback: a ghost is returned only for the same vehicle, weather, mode and lap count', () => {
+  const { ProgressionStore } = load('apps/web/src/storage/ProgressionStore.ts');
+  const car = (timeMs) => ({ timeMs, pos: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, roll: 0, splineS: 0,
+    fireTier: 0, nitroMode: 'none', drifting: false });
+  const frames = [car(0), car(5000)];
+  const id = 'formula-fiktif';
+  const values = storageMock();
+  try {
+    const store = new ProgressionStore();
+    assert.ok(store.saveGhost(id, frames, 'bajaj-turbo', 'dusk', { mode: 'formula' }));
+    assert.equal(store.loadGhost(id, 'bajaj-turbo', 'dusk', { mode: 'formula' }).length, 2);
+    assert.equal(store.loadGhost(id, 'lcgc-scbd', 'dusk', { mode: 'formula' }), null, 'other vehicle');
+    assert.equal(store.loadGhost(id, 'bajaj-turbo', 'rain', { mode: 'formula' }), null, 'other weather');
+    assert.equal(store.loadGhost(id, 'bajaj-turbo', 'dusk'), null, 'the Arcade slot is empty');
+    assert.equal(store.loadGhost(id, 'bajaj-turbo', 'dusk', { mode: 'formula', laps: 3 }), null, 'other lap count');
+    assert.equal(store.hasGhost(id), false);
+    assert.ok(values.has('brum-ghost-geo-v2-formula-fiktif|formula|2lap|geo-v2'));
+  } finally {
+    delete global.window;
+  }
+});
