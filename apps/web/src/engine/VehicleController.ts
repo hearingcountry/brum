@@ -108,6 +108,8 @@ export interface VehicleStepContext {
   raceTimeMs: number;
   totalLaps: number;
   racingActive: boolean;
+  /** False in Formula: drift still runs, but its stage boosts and release kick do not. */
+  driftBoostAllowed: boolean;
   allRacers: VehicleSimState[];
   emitAudio: (cue: AudioCueEvent) => void;
   emitCallout: (
@@ -629,7 +631,7 @@ export class VehicleController {
 
       if (shouldExitDrift) {
         // Gratifying automatic mini-turbo kick on releasing Space once driftStage >= 1
-        if (!input.hopHeld && state.grounded && !isStunned && state.driftStage >= 1) {
+        if (ctx.driftBoostAllowed && !input.hopHeld && state.grounded && !isStunned && state.driftStage >= 1) {
           this.triggerDriftMiniTurbo(state, aux, ctx, true);
         }
         state.drifting = false;

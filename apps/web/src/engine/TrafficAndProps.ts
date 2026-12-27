@@ -1,8 +1,10 @@
 import { PropGrid, PROP_RADIUS } from './PropGrid';
+import { isActionAllowed } from '@brum/shared';
 import type {
   CircuitDef,
   CombatEvent,
   DestructibleKind,
+  RaceMode,
   TrackSpline,
   Vec3,
   VehicleSimState,
@@ -86,7 +88,7 @@ export class TrafficAndPropsManager {
   private npcBumpCooldowns = new Map<string, number>();
   private hopBonusCooldowns = new Map<string, number>();
 
-  public reset(circuit: CircuitDef, spline: TrackSpline): void {
+  public reset(circuit: CircuitDef, spline: TrackSpline, mode: RaceMode): void {
     this.destructibles = [];
     this.debris = [];
     this.hazards = [];
@@ -146,7 +148,8 @@ export class TrafficAndPropsManager {
       });
     }
 
-    // 3. Populate city-authentic moving NPC traffic
+    // 3. Populate city-authentic moving NPC traffic (refused in Formula; hazards are removed by circuitForMode)
+    if (!isActionAllowed(mode, 'traffic')) return;
     const len = spline.length;
     if (circuit.cityId === 'jakarta') {
       const specs: Array<{

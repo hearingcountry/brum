@@ -1,11 +1,16 @@
 import {
   VEHICLES,
+  circuitForMode,
+  filterInputForMode,
   getCircuit,
+  isActionAllowed,
   getTrackSpline,
   getVehicle,
+  resolveRaceMode,
   type CircuitDef,
   type CombatEvent,
   type GhostFrame,
+  type RaceMode,
   type TrackSpline,
   type VehicleInput,
   type VehicleSimState,
@@ -105,13 +110,14 @@ export class RaceEngine {
       await this.init();
     }
 
-    const circuit = getCircuit(options.circuitId);
+    const mode = resolveRaceMode(options.mode, options.circuitId);
+    const circuit = circuitForMode(getCircuit(options.circuitId), mode);
     const spline = getTrackSpline(options.circuitId);
     const totalLaps = Math.max(1, Math.min(5, options.laps ?? circuit.laps));
     const aiCount = Math.max(0, Math.min(7, options.aiCount ?? 7));
 
-    // Fast-swap vehicle and/or weather on the SAME circuit without rebuilding Rapier track colliders!
-    if (this.state && this.state.phase === 'preview' && this.state.circuit.id === options.circuitId) {
+    // Fast-swap vehicle and/or weather on the SAME circuit and mode without rebuilding Rapier track colliders!
+    if (this.state && this.state.phase === 'preview' && this.state.circuit.id === options.circuitId && this.state.mode === mode) {
       const st = this.state;
       st.weatherId = options.weatherId;
       st.totalLaps = totalLaps;
@@ -136,7 +142,7 @@ export class RaceEngine {
     }
 
     // Full build for a fresh preview or switched circuit
-    this.buildSessionState(options, circuit, spline, totalLaps, aiCount, 'preview');
+    this.buildSessionState(options, circuit, spline, totalLaps, aiCount, 'preview', mode);
     return this.state!;
   }
 
@@ -184,14 +190,16 @@ export class RaceEngine {
       await this.init();
     }
 
-    const circuit = getCircuit(options.circuitId);
+    const mode = resolveRaceMode(options.mode, options.circuitId);
+    const circuit = circuitForMode(getCircuit(options.circuitId), mode);
     const spline = getTrackSpline(options.circuitId);
     const totalLaps = Math.max(1, Math.min(5, options.laps ?? circuit.laps));
     const aiCount = Math.max(0, Math.min(7, options.aiCount ?? 7));
 
-    this.buildSessionState(options, circuit, spline, totalLaps, aiCount, 'countdown');
+    this.buildSessionState(options, circuit, spline, totalLaps, aiCount, 'countdown', mode);
   }
 
+  /** `circuit` is already the mode's view (see `circuitForMode`). */
   private buildSessionState(
     options: RaceStartOptions,
     circuit: CircuitDef,
@@ -199,6 +207,7 @@ export class RaceEngine {
     totalLaps: number,
     aiCount: number,
     initialPhase: 'preview' | 'countdown',
+    mode: RaceMode,
   ): void {
     // Build fresh Rapier world & static track/guardrail colliders
     this.rapierWorld.buildTrack(circuit, spline);
@@ -207,7 +216,7 @@ export class RaceEngine {
 
     // Reset subsystems
     this.combatSystem.reset(circuit, spline);
-    this.trafficAndProps.reset(circuit, spline);
+    this.trafficAndProps.reset(circuit, spline, mode);
     this.ghostSystem.reset(options.ghostFrames ?? null);
 
     this.playerInput = createEmptyInput();
@@ -226,6 +235,7 @@ export class RaceEngine {
       circuit,
       spline,
       weatherId: options.weatherId,
+      mode,
       phase: initialPhase,
       raceTimeMs: 0,
       countdownMs: COUNTDOWN_DURATION_MS,
@@ -511,6 +521,7 @@ export class RaceEngine {
           racer,
           {
             circuit: st.circuit,
+            mode: st.mode,
             spline: st.spline,
             raceTimeMs: st.raceTimeMs,
             racers: st.racers,
@@ -529,6 +540,7 @@ export class RaceEngine {
               racer,
               {
                 circuit: st.circuit,
+                mode: st.mode,
                 spline: st.spline,
                 raceTimeMs: st.raceTimeMs,
                 racers: st.racers,
@@ -543,6 +555,9 @@ export class RaceEngine {
             )
           : createEmptyInput();
       }
+
+      // Race mode rules: refused presses are cleared for player and AI alike, before anything reads them
+      input = filterInputForMode(st.mode, input, racer.grounded);
 
       // Use held battle item if triggered
       if (racingActive && input.itemJustPressed && racer.heldItem) {
@@ -655,6 +670,7 @@ export class RaceEngine {
       raceTimeMs: st.raceTimeMs,
       totalLaps: st.totalLaps,
       racingActive: st.phase === 'racing' || st.phase === 'finished',
+      driftBoostAllowed: isActionAllowed(st.mode, 'driftBoost'),
       allRacers: st.racers,
       emitAudio: (cue) => this.emitAudio(cue),
       emitCallout: (text, subtext, color, durationMs, scale) =>
