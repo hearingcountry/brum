@@ -29,7 +29,7 @@ if mode == 'vetkyt':
     for w_obj in ways:
         t = w_obj.get('tags', {})
         hw = t.get('highway', '')
-        campus = hw == 'service' and t.get('name', '').startswith(('Jalan Kampus Universitas Brawijaya', 'Bundaran Tugu'))
+        campus = hw == 'service' and t.get('name', '').startswith(('Jalan Kampus Universitas Brawijaya', 'Bundaran Tugu', 'Gerbang Veteran'))
         if not campus and hw not in ('trunk', 'primary', 'secondary', 'tertiary', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link'):
             continue
         for a, b in zip(w_obj['nodes'], w_obj['nodes'][1:]):
@@ -40,15 +40,20 @@ if mode == 'vetkyt':
         return min(cands or G, key=lambda i: math.dist(pts[i], (x, z)))
 
     anchors = [
-        near_name(-720, -880, 'Veteran'),
-        near_name(-153, -660, 'Bandung'),
-        near_name(120, -250, 'Jakarta'),
+        near_name(-1061, -1080, 'Gerbang Veteran'),
+        near_name(-953, -1502, 'Bundaran Tugu'),
+        near_name(-828, -1772, 'Kampus Universitas Brawijaya'),
+        near_name(-678, -1643, 'M. T. Haryono'),
+        near_name(-84, -1031, 'Donald Isaac Panjaitan'),
+        near_name(250, -500, 'Donald Isaac Panjaitan'),
         near_name(520, 400, 'Slamet Riyadi'),
         near_name(715, 1180, 'Basuki Rachmat'),
         near_name(835, 1680, 'Basuki Rachmat'),
-        near_name(500, 1520, 'Kawi'),
-        near_name(50, 750, 'Besar Ijen'),
-        near_name(-450, 50, 'Surabaya'),
+        near_name(500, 1520, 'Jalan Kawi'),
+        near_name(-250, 1080, 'Jalan Besar Ijen'),
+        near_name(50, 300, 'Jalan Besar Ijen'),
+        near_name(-153, -660, 'Jalan Bandung'),
+        near_name(-720, -880, 'Jalan Veteran'),
     ]
     route = []
     for s, e in zip(anchors, anchors[1:] + anchors[:1]):

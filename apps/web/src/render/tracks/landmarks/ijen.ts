@@ -243,5 +243,47 @@ export const IJEN: Dressing = {
         buildColonialVilla(kit, b.x, 0, b.z, yaw, 22, 14, Math.max(7.2, b.height));
       }
     }
+
+    // 4. Universitas Brawijaya: Bundaran Tugu UB & Gedung Rektorat UB (from Street View)
+    // Bundaran Tugu center in vetkyt: (-943.3, -1481.6); Rektorat UB: (-1089.8, -1492.6)
+    const ubX = -943.3;
+    const ubZ = -1481.6;
+    if (kit.clear(ubX, ubZ, 6.5)) {
+      // Dark stone circular fountain pool & octagonal terrace rim
+      kit.cylinder(ubX, 0.25, ubZ, 8.2, 0.5, '#42484e');
+      kit.cylinder(ubX, 0.35, ubZ, 7.2, 0.45, '#2b6f82');
+      // Central Tugu Jam Rektorat obelisk + clock faces + golden crown
+      kit.box(ubX, 5.4, ubZ, 2.6, 10.2, 2.6, '#d9d3c6', 0);
+      kit.box(ubX, 9.2, ubZ, 2.8, 1.8, 2.8, '#233240', 0);
+      kit.cone(ubX, 11.4, ubZ, 1.9, 2.2, '#c89238');
+      // 6 perimeter stone posts with bronze cage lanterns around the fountain
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const lx = ubX + Math.cos(a) * 9.2;
+        const lz = ubZ + Math.sin(a) * 9.2;
+        if (kit.clear(lx, lz, 1.0)) {
+          kit.box(lx, 0.9, lz, 0.65, 1.8, 0.65, '#4e545a');
+          kit.glow(lx, 2.1, lz, 0.42, 0.55, 0.42, '#ffdba0');
+        }
+      }
+      kit.sign('UNIVERSITAS BRAWIJAYA', 'TUGU REKTORAT · MALANG', {
+        x: ubX + 8.5,
+        y: 1.5,
+        z: ubZ + 4.5,
+        yaw: 0.45,
+        width: 7.5,
+        height: 1.5,
+      }, { style: 'heritage', bg: '#132b4f', fg: '#f6d165', border: '#c4452b' });
+    }
+
+    const rekX = -1089.8;
+    const rekZ = -1492.6;
+    if (kit.clear(rekX, rekZ, 12)) {
+      // Iconic UB Rektorat tower: terracotta brick frame + cream window grid + pitched roof
+      kit.box(rekX, 16, rekZ, 26, 32, 18, '#b55637', 0.12);
+      kit.box(rekX, 16.5, rekZ, 23.5, 29, 18.4, '#efe7d6', 0.12);
+      kit.box(rekX, 33.2, rekZ, 27.5, 2.4, 19.5, '#3b424c', 0.12);
+      kit.cone(rekX, 36.4, rekZ, 15, 4.2, '#8e3b24');
+    }
   },
 };
