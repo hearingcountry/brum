@@ -416,7 +416,7 @@ export function createSkyscraperFacadeTexture(
   const cached = skyscraperFacadeCache.get(key);
   if (cached) return cached;
 
-  const size = 512;
+  const size = 1024;
   const mapCanvas = createOffscreenCanvas(size, size);
   const emCanvas = createOffscreenCanvas(size, size);
   const ctx = mapCanvas.getContext('2d');
@@ -425,9 +425,9 @@ export function createSkyscraperFacadeTexture(
   if (ctx && emCtx) {
     const rand = mulberry32(seed * 9187 + 44123);
     const baseGlass = new THREE.Color(glassTint);
-    const darkGlass = baseGlass.clone().multiplyScalar(0.52);
-    const brightGlass = baseGlass.clone().lerp(new THREE.Color('#D8EEFF'), 0.28);
-    const spandrel = baseGlass.clone().multiplyScalar(0.32).lerp(new THREE.Color('#1B2432'), 0.55);
+    const darkGlass = baseGlass.clone().multiplyScalar(0.46);
+    const brightGlass = baseGlass.clone().lerp(new THREE.Color('#D8EEFF'), 0.34);
+    const spandrel = baseGlass.clone().multiplyScalar(0.28).lerp(new THREE.Color('#19212E'), 0.58);
 
     ctx.fillStyle = `#${spandrel.getHexString()}`;
     ctx.fillRect(0, 0, size, size);
@@ -435,40 +435,44 @@ export function createSkyscraperFacadeTexture(
     emCtx.fillStyle = '#000000';
     emCtx.fillRect(0, 0, size, size);
 
-    const floors = 12;
-    const bays = 8;
+    const floors = 16;
+    const bays = 10;
     const floorH = size / floors;
     const bayW = size / bays;
     const spandrelH = Math.round(floorH * 0.24);
-    const mullionW = 4;
+    const mullionW = 6;
 
     for (let f = 0; f < floors; f++) {
       const fy = f * floorH;
       const winY = fy + spandrelH;
-      const winH = floorH - spandrelH - 2;
+      const winH = floorH - spandrelH - 3;
 
-      // Subtle dark structural floor spandrel slab with thin aluminum trim highlight
+      // Structural floor spandrel band with beveled aluminum cap & underside shadow
       ctx.fillStyle = `#${spandrel.getHexString()}`;
       ctx.fillRect(0, fy, size, spandrelH);
       ctx.fillStyle = frameColor;
-      ctx.globalAlpha = 0.55;
-      ctx.fillRect(0, fy + spandrelH - 2, size, 2);
+      ctx.globalAlpha = 0.65;
+      ctx.fillRect(0, fy + spandrelH - 3, size, 3);
       ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(10, 14, 20, 0.36)';
+      ctx.fillRect(0, fy + spandrelH, size, 3);
 
-      // Occasional horizontal mechanical floor louver band
-      const isMechFloor = f === 5 && seed % 2 === 0;
+      // Occasional mechanical louver floor
+      const isMechFloor = (f === 7 || f === 14) && seed % 2 === 0;
 
       for (let b = 0; b < bays; b++) {
         const bx = b * bayW;
-        const winX = bx + mullionW * 0.5;
-        const winW = bayW - mullionW;
+        const isPilaster = b % 2 === 0;
+        const pad = isPilaster ? mullionW * 0.7 : mullionW * 0.45;
+        const winX = bx + pad;
+        const winW = bayW - pad * 2;
 
         if (isMechFloor) {
-          ctx.fillStyle = '#252C38';
+          ctx.fillStyle = '#212833';
           ctx.fillRect(winX, winY, winW, winH);
-          ctx.fillStyle = 'rgba(255,255,255,0.08)';
-          for (let ly = winY + 3; ly < winY + winH; ly += 4) {
-            ctx.fillRect(winX, ly, winW, 1.5);
+          ctx.fillStyle = 'rgba(255,255,255,0.09)';
+          for (let ly = winY + 4; ly < winY + winH; ly += 5) {
+            ctx.fillRect(winX, ly, winW, 2);
           }
           continue;
         }
@@ -478,7 +482,6 @@ export function createSkyscraperFacadeTexture(
         const isLitCool = !isLitWarm && rVal < warmLightRatio + 0.08;
 
         if (isLitWarm) {
-          // Warm sunlit / illuminated Jakarta office interior
           const warmth = rand();
           const topCol = warmth > 0.5 ? '#FFE7B3' : '#FFD488';
           const botCol = warmth > 0.5 ? '#C8924C' : '#A9783E';
@@ -489,20 +492,17 @@ export function createSkyscraperFacadeTexture(
           ctx.fillStyle = g;
           ctx.fillRect(winX, winY, winW, winH);
 
-          // Interior ceiling fluorescent bar hint & desk silhouette
-          ctx.fillStyle = 'rgba(255, 250, 232, 0.75)';
-          ctx.fillRect(winX + 4, winY + 2, winW - 8, 3);
-          ctx.fillStyle = 'rgba(42, 34, 28, 0.25)';
-          ctx.fillRect(winX + 3, winY + winH * 0.68, winW - 6, winH * 0.32);
+          ctx.fillStyle = 'rgba(255, 250, 232, 0.78)';
+          ctx.fillRect(winX + 5, winY + 3, winW - 10, 4);
+          ctx.fillStyle = 'rgba(42, 34, 28, 0.28)';
+          ctx.fillRect(winX + 4, winY + winH * 0.68, winW - 8, winH * 0.32);
 
-          // Emissive map matches lit interior window!
           const eg = emCtx.createLinearGradient(winX, winY, winX, winY + winH);
           eg.addColorStop(0, warmth > 0.5 ? '#FFE5A3' : '#FFCC73');
           eg.addColorStop(1, '#9E6B2D');
           emCtx.fillStyle = eg;
-          emCtx.fillRect(winX + 1, winY + 1, winW - 2, winH - 2);
+          emCtx.fillRect(winX + 2, winY + 2, winW - 4, winH - 4);
         } else if (isLitCool) {
-          // Modern cool LED office glow
           const g = ctx.createLinearGradient(winX, winY, winX, winY + winH);
           g.addColorStop(0, '#D4F0FF');
           g.addColorStop(1, '#5A8CAE');
@@ -510,11 +510,10 @@ export function createSkyscraperFacadeTexture(
           ctx.fillRect(winX, winY, winW, winH);
 
           emCtx.fillStyle = '#6FB5DB';
-          emCtx.fillRect(winX + 1, winY + 1, winW - 2, winH - 2);
+          emCtx.fillRect(winX + 2, winY + 2, winW - 4, winH - 4);
         } else {
-          // Reflective tinted glass pane with subtle diagonal sky sheen & interior depth variation
           const paneTone = rand();
-          const cTop = brightGlass.clone().lerp(baseGlass, paneTone * 0.65);
+          const cTop = brightGlass.clone().lerp(baseGlass, paneTone * 0.6);
           const cBot = darkGlass.clone().lerp(baseGlass, (1 - paneTone) * 0.35);
           const g = ctx.createLinearGradient(winX, winY, winX + winW * 0.4, winY + winH);
           g.addColorStop(0, `#${cTop.getHexString()}`);
@@ -523,16 +522,17 @@ export function createSkyscraperFacadeTexture(
           ctx.fillStyle = g;
           ctx.fillRect(winX, winY, winW, winH);
 
-          // Subtle partial window blinds on ~35% of panes
-          if (rand() < 0.35) {
-            const blindH = winH * (0.25 + rand() * 0.35);
-            ctx.fillStyle = 'rgba(220, 232, 245, 0.16)';
-            ctx.fillRect(winX, winY, winW, blindH);
+          // Venetian blinds slats (Astra-style varied interior depth)
+          if (rand() < 0.42) {
+            const blindH = winH * (0.28 + rand() * 0.42);
+            ctx.fillStyle = 'rgba(224, 236, 248, 0.20)';
+            for (let sy = winY + 2; sy < winY + blindH; sy += 4) {
+              ctx.fillRect(winX + 2, sy, winW - 4, 2);
+            }
           }
 
-          // Crisp subtle specular diagonal glass reflection streak
-          if (rand() < 0.42) {
-            ctx.fillStyle = 'rgba(255, 246, 228, 0.11)';
+          if (rand() < 0.45) {
+            ctx.fillStyle = 'rgba(255, 246, 228, 0.12)';
             ctx.beginPath();
             ctx.moveTo(winX, winY);
             ctx.lineTo(winX + winW * 0.55, winY);
@@ -543,12 +543,15 @@ export function createSkyscraperFacadeTexture(
           }
         }
 
-        // Crisp slender aluminum vertical mullion + inner transom
+        // Recessed shadow border + crisp aluminum mullion / structural pilaster
+        ctx.fillStyle = 'rgba(12, 18, 26, 0.42)';
+        ctx.fillRect(winX, winY, winW, 3);
+        ctx.fillRect(winX, winY, 2, winH);
         ctx.fillStyle = frameColor;
-        ctx.fillRect(bx, fy, mullionW * 0.5, floorH);
-        ctx.fillRect(bx + bayW - mullionW * 0.5, fy, mullionW * 0.5, floorH);
+        ctx.fillRect(bx, fy, pad, floorH);
+        ctx.fillRect(bx + bayW - pad, fy, pad, floorH);
         ctx.fillStyle = 'rgba(20, 28, 38, 0.35)';
-        ctx.fillRect(winX, winY + Math.round(winH * 0.52), winW, 1.5);
+        ctx.fillRect(winX, winY + Math.round(winH * 0.52), winW, 2);
       }
     }
   }
@@ -590,7 +593,7 @@ export function createColonialFacadeTexture(
   const cached = colonialFacadeCache.get(key);
   if (cached) return cached;
 
-  const size = 512;
+  const size = 1024;
   const mapCanvas = createOffscreenCanvas(size, size);
   const emCanvas = createOffscreenCanvas(size, size);
   const ctx = mapCanvas.getContext('2d');

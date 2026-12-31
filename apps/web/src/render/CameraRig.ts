@@ -266,12 +266,8 @@ export class CameraRig {
         targetFov = 65;
       }
 
-      // Subtle tactile asphalt suspension micro-vibration at speed when grounded
-      if (player.grounded && absSpeed > 6) {
-        const vibAmp = clamp((absSpeed - 6) / (isFormula ? 80 : 50), 0, 1) * (isFormula ? 0.022 : 0.018);
-        roadMicroVibY =
-          (Math.sin(elapsedSec * 39.0) * 0.6 + Math.cos(elapsedSec * 67.0) * 0.4) * vibAmp;
-      }
+      // Keep vertical camera tracking smooth and free of artificial sinusoidal bounce
+      roadMicroVibY = 0;
 
       // CTR drift lateral sway (slides gently outward to show apex & drift angle)
       const targetLat = player.drifting ? -player.driftDir * (isFormula ? 0.55 : 1.05) : 0;
