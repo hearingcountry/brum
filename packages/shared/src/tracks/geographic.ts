@@ -58,11 +58,12 @@ const DISTRICTS: Partial<Record<CircuitId, District>> = {
       [700, 'MT Haryono'], [900, 'Jl. Panjaitan'], [1450, 'Penanggungan'],
       [1950, 'Jl. Bogor'], [2400, 'Jalan Veteran'], [3000, 'Gerbang Veteran UB'],
     ] },
-  'malang-vet-kyt': { line: vetkyt, offset: 0, sourceLength: 9185, pace: 0.9,
-    name: 'Malang · Veteran – Kayutangan', tagline: 'Veteran UB – Ijen – Kayutangan – Kawi – Surabaya', marks: [
-      [0, 'Jl. Veteran UB'], [1250, 'Jl. Jakarta'], [2450, 'Slamet Riyadi'],
-      [3300, 'Kayutangan Heritage'], [4400, 'Alun-Alun · Tugu'], [5450, 'Jl. Kawi'],
-      [6700, 'Jl. Besar Ijen'], [7750, 'Jl. Surabaya'],
+  'malang-vet-kyt': { line: vetkyt, offset: 0, sourceLength: 10051, pace: 0.9,
+    name: 'Malang · Veteran – Kayutangan', tagline: 'Kampus UB – MT Haryono – Panjaitan – Kayutangan – Ijen – Veteran', marks: [
+      [0, 'Gerbang Veteran UB'], [480, 'Bundaran Tugu UB'], [950, 'Jl. MT Haryono'],
+      [1850, 'Jl. Panjaitan'], [2900, 'Slamet Riyadi'], [3850, 'Kayutangan Heritage'],
+      [4850, 'Alun-Alun · Tugu'], [5700, 'Jl. Kawi'], [6850, 'Jl. Besar Ijen'],
+      [8400, 'Jl. Bandung'], [9300, 'Jl. Veteran'],
     ] },
   'jakarta-scbd-hi': { line: jkthi, offset: 0, sourceLength: 7133, halfWidth: 7.0, pace: 0.85,
     name: 'Jakarta · SCBD – Bundaran HI', tagline: 'SCBD – Sudirman Utara – Bundaran HI – Sudirman Selatan', marks: [
