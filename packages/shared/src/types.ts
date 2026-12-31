@@ -6,9 +6,11 @@
 export type CircuitId =
   | 'jakarta-hi'
   | 'jakarta-scbd'
+  | 'jakarta-scbd-hi'
   | 'surabaya-tunjungan'
   | 'malang-kayutangan'
   | 'malang-veteran'
+  | 'malang-vet-kyt'
   | 'jogja-malioboro'
   | 'formula-fiktif';
 

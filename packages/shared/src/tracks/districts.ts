@@ -16,6 +16,19 @@ export const VETERAN_CIRCUIT: CircuitDef = geographicCircuit({
   cardImage: '/assets/art/card-veteran.jpg',
 });
 
+export const MALANG_VET_KYT_CIRCUIT: CircuitDef = geographicCircuit({
+  ...SURABAYA_BASE, id: 'malang-vet-kyt', city: 'Malang', cityId: 'malang', defaultWeather: 'dusk',
+  cardImage: '/assets/art/card-kayutangan.jpg',
+  palette: sky({ skyTop: '#3B5B92', skyMid: '#E09A7E', skyHorizon: '#FFD29A', fogColor: '#E4B99A',
+    sunColor: '#FFC98A', ambientColor: '#BFC4E6', shadowTint: '#4A3B45' }),
+});
+
+export const JAKARTA_SCBD_HI_CIRCUIT: CircuitDef = geographicCircuit({
+  ...SURABAYA_BASE, id: 'jakarta-scbd-hi', city: 'Jakarta', cityId: 'jakarta', defaultWeather: 'dusk',
+  cardImage: '/assets/art/card-jakarta.jpg',
+  skyImage: '/assets/art/sky-jakarta.jpg',
+});
+
 export const MALIOBORO_CIRCUIT: CircuitDef = geographicCircuit({
   ...SURABAYA_BASE, id: 'jogja-malioboro', city: 'Yogyakarta', cityId: 'jogja', defaultWeather: 'dusk',
   cardImage: '/assets/art/card-malioboro.jpg',

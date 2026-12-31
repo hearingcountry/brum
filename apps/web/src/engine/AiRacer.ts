@@ -1,4 +1,6 @@
 import {
+  formulaCornerSpeedLimitMs,
+  formulaGripLimitMs2,
   getVehicle,
   isActionAllowed,
   type CircuitDef,
@@ -272,11 +274,12 @@ export class AiRacerManager {
     // ------------------------------------------------------------------
     if (rt.retargetTimerMs <= 0) {
       rt.retargetTimerMs = 280;
-      const wander = Math.sin(ctx.raceTimeMs * 0.00055 + rt.laneNoisePhase) * 2.4;
+      const wander = Math.sin(ctx.raceTimeMs * 0.00055 + rt.laneNoisePhase) * (ctx.mode === 'formula' ? 1.4 : 2.4);
       // Blend smoothly from starting grid column into preferred racing line after the first 2.5s
       const launchBlend = clamp((ctx.raceTimeMs - 1400) / 1800, 0, 1);
+      const slotSpread = ctx.mode === 'formula' ? ((racer.slot % 4) - 1.5) * 1.45 : 0;
       const baseLane =
-        racer.lateralX * (1 - launchBlend) + (rt.personality.preferredLane + wander) * launchBlend;
+        racer.lateralX * (1 - launchBlend) + (rt.personality.preferredLane + slotSpread + wander) * launchBlend;
       let desired = clamp(baseLane, -maxSafeLane, maxSafeLane);
 
       // Aim for upcoming Boost Pad within 12..58m
@@ -347,7 +350,10 @@ export class AiRacerManager {
     // ------------------------------------------------------------------
     // 2. LOOKAHEAD STEERING & CTR CORNER DRIFTING
     // ------------------------------------------------------------------
-    const lookaheadM = clamp(18 + racer.speedMs * 0.44, 20, 44);
+    const isFormula = ctx.mode === 'formula';
+    const lookaheadM = isFormula
+      ? clamp(18 + racer.speedMs * 0.48, 20, 58)
+      : clamp(18 + racer.speedMs * 0.44, 20, 44);
     const targetWorld = spline.worldPos(
       spline.wrapS(racer.splineS + lookaheadM),
       rt.targetLane,
@@ -359,7 +365,8 @@ export class AiRacerManager {
     const yawErr = wrapAngle(desiredYaw - racer.yaw);
 
     // Remember: positive steer turns RIGHT (decreases yaw), negative steer turns LEFT (increases yaw)
-    let steer = clamp(-yawErr * 2.15, -1, 1);
+    const steerGain = isFormula ? clamp(2.1 - racer.speedMs * 0.008, 1.35, 2.0) : 2.15;
+    let steer = clamp(-yawErr * steerGain, -1, 1);
     // Account for Emak Curse so AI genuinely gets confused slightly (don't cheat-cancel it!)
     if (racer.emakCurseTimerMs > 0 && racer.vehicleId !== 'matic-emak') {
       steer = clamp(steer * 0.65, -1, 1);
@@ -533,11 +540,48 @@ export class AiRacerManager {
     // Auto-reset if stuck off-track or severely reversed
     const resetJustPressed = racer.wrongWay && racer.speedMs < 5;
 
-    // Formula AI brakes with the same full command as the player's brake key. Arcade keeps its softer 0.35.
-    const brakeCommand = ctx.mode === 'formula' ? 1 : 0.35;
+    // Formula AI brakes with the same full command as the player's brake key and reads upcoming corner curvature
+    // using the shared formulaGripLimitMs2 / formulaCornerSpeedLimitMs model. Arcade keeps its legacy 0.35 rule.
+    let finalThrottle = clamp(throttle, 0, 1);
+    let finalBrake = Math.abs(yawErr) > 1.15 && racer.speedMs > 24 ? (isFormula ? 1 : 0.35) : 0;
+
+    if (isFormula && finalBrake === 0 && !racer.finished && racer.grounded && racer.speedMs > 18) {
+      const massKg = getVehicle(racer.vehicleId).physicsTuning.massKg;
+      let maxBrakeUrgency = -Infinity;
+      let nearCornerSpeed = Infinity;
+      // Scan upcoming curvature up to 240 m ahead (matches 300 km/h braking zones)
+      for (let d = 12; d <= 240; d += 12) {
+        const sA = spline.wrapS(racer.splineS + d - 10);
+        const sB = spline.wrapS(racer.splineS + d + 10);
+        const tA = spline.sample(sA).tangent;
+        const tB = spline.sample(sB).tangent;
+        const la = Math.hypot(tA.x, tA.z) || 1;
+        const lb = Math.hypot(tB.x, tB.z) || 1;
+        const dTheta = Math.hypot(tB.x / lb - tA.x / la, tB.z / lb - tA.z / la);
+        if (dTheta <= 1e-4) continue;
+        const radiusM = 20 / dTheta;
+        const vLimit = formulaCornerSpeedLimitMs(radiusM, massKg, 1, 0.84 * rt.personality.skillPace);
+        if (d <= 36) nearCornerSpeed = Math.min(nearCornerSpeed, vLimit);
+        if (racer.speedMs > vLimit) {
+          const avgV = (racer.speedMs + vLimit) * 0.5;
+          const aBrake = formulaGripLimitMs2(avgV, massKg) * 0.82;
+          const distNeeded = (racer.speedMs * racer.speedMs - vLimit * vLimit) / (2 * aBrake) + 14;
+          const urgency = distNeeded - d;
+          if (urgency > maxBrakeUrgency) maxBrakeUrgency = urgency;
+        }
+      }
+      if (maxBrakeUrgency > 0) {
+        finalBrake = clamp(maxBrakeUrgency / 16, 0.4, 1.0);
+        finalThrottle = 0;
+        hopHeld = false;
+      } else if (racer.speedMs > nearCornerSpeed * 0.96) {
+        finalThrottle = clamp((nearCornerSpeed - racer.speedMs) / 8 + 0.35, 0.15, finalThrottle);
+      }
+    }
+
     return {
-      throttle: clamp(throttle, 0, 1),
-      brake: Math.abs(yawErr) > 1.15 && racer.speedMs > 24 ? brakeCommand : 0,
+      throttle: finalThrottle,
+      brake: finalBrake,
       steer,
       hopHeld,
       hopJustPressed,

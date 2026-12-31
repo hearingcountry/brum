@@ -142,10 +142,16 @@ export class CameraRig {
       this.initialized = true;
     }
 
-    // Track smoothed heading (gentle lag so drift tail kicks look juicy!)
+    const isFormula = state.mode === 'formula';
+    // Track smoothed heading (gentle lag so drift tail kicks look juicy; Formula blends velocity heading like Opus!)
     const yawFollowRate = this.mode === 'bumper' ? 18 : player.drifting ? 6.8 : 10.5;
+    let targetCamYaw = player.yaw;
+    if (isFormula && this.mode !== 'bumper' && player.speedMs > 8) {
+      const velYaw = Math.atan2(player.vel.x, player.vel.z);
+      targetCamYaw = player.yaw + shortestAngleDiff(player.yaw, velYaw) * 0.35;
+    }
     this.smoothedYaw +=
-      shortestAngleDiff(this.smoothedYaw, player.yaw) * clamp(safeDt * yawFollowRate, 0, 1);
+      shortestAngleDiff(this.smoothedYaw, targetCamYaw) * clamp(safeDt * yawFollowRate, 0, 1);
 
     this.forward.set(Math.sin(this.smoothedYaw), 0, Math.cos(this.smoothedYaw)).normalize();
     // Right vector matching spline.ts convention: cross(forward, worldUp)
@@ -244,10 +250,10 @@ export class CameraRig {
     // ------------------------------------------------------------------------
     else {
       const absSpeed = Math.abs(player.speedMs);
-      const speedRatio = clamp(absSpeed / 52, 0, 1.0);
+      const speedRatio = clamp(absSpeed / (isFormula ? 85 : 52), 0, 1.0);
 
-      // Clean, natural dynamic FOV: 56° cruising -> 64° high speed -> 72° Blue Fire / Shockwave
-      targetFov = 56 + speedRatio * 8;
+      // Clean, natural dynamic FOV: Arcade 56°..64° (+boost); Formula 58°..72° across 0..306 km/h!
+      targetFov = isFormula ? 58 + speedRatio * 14 : 56 + speedRatio * 8;
       if (player.nitroMode === 'shockwave') {
         targetFov = 72;
       } else if (player.fireTier === 3) {
@@ -262,13 +268,13 @@ export class CameraRig {
 
       // Subtle tactile asphalt suspension micro-vibration at speed when grounded
       if (player.grounded && absSpeed > 6) {
-        const vibAmp = clamp((absSpeed - 6) / 50, 0, 1) * 0.018;
+        const vibAmp = clamp((absSpeed - 6) / (isFormula ? 80 : 50), 0, 1) * (isFormula ? 0.022 : 0.018);
         roadMicroVibY =
           (Math.sin(elapsedSec * 39.0) * 0.6 + Math.cos(elapsedSec * 67.0) * 0.4) * vibAmp;
       }
 
       // CTR drift lateral sway (slides gently outward to show apex & drift angle)
-      const targetLat = player.drifting ? -player.driftDir * 1.05 : 0;
+      const targetLat = player.drifting ? -player.driftDir * (isFormula ? 0.55 : 1.05) : 0;
       this.smoothedLateralShift = lerp(
         this.smoothedLateralShift,
         targetLat,
@@ -285,11 +291,11 @@ export class CameraRig {
       );
 
       // Aim into the next bend without snapping to a parallel carriageway.
-      const ahead = state.spline.sample(player.splineS + clamp(player.speedMs * .58, 10, 32));
+      const ahead = state.spline.sample(player.splineS + clamp(player.speedMs * .58, 10, isFormula ? 46 : 32));
       const turn = player.wrongWay ? 0 : clamp(
         ahead.tangent.x * this.right.x + ahead.tangent.z * this.right.z, -.65, .65);
       if (this.mode === 'bumper') {
-        targetFov += 4;
+        targetFov = isFormula ? 58 + speedRatio * 8 : targetFov + 4;
         // Arcade keeps 1.4 m ahead and 1.25 m up. A car with cockpitEye sets its own eye, inside its body.
         const eye = getVehicle(player.vehicleId).cockpitEye ?? { forwardM: 1.4, heightM: 1.25 };
         this.desiredPos
@@ -323,10 +329,10 @@ export class CameraRig {
         this.currentPos.lerp(this.desiredPos, clamp(safeDt * 7.0, 0, 1));
         this.currentLook.lerp(this.desiredLook, clamp(safeDt * 12, 0, 1));
       } else {
-        // Intimate low Chase or Far chase
+        // Intimate low Chase or Far chase (Formula sits lower & closer for real 1:1 sense of speed)
         const isFar = this.mode === 'far';
-        const baseDist = isFar ? 8.2 : 5.55;
-        const baseHeight = isFar ? 3.85 : 2.68;
+        const baseDist = isFormula ? (isFar ? 6.8 : 4.55) : (isFar ? 8.2 : 5.55);
+        const baseHeight = isFormula ? (isFar ? 2.55 : 1.62) : (isFar ? 3.85 : 2.68);
         const boostPullback =
           player.nitroMode === 'shockwave'
             ? 1.05
@@ -334,7 +340,9 @@ export class CameraRig {
               ? 0.72
               : player.nitroMode !== 'none'
                 ? 0.45
-                : 0;
+                : isFormula
+                  ? (player.throttle ?? 0) * 0.25 * speedRatio - (player.brake ?? 0) * 0.35 * speedRatio
+                  : 0;
         const airPullback = this.smoothedAirLift * 1.85;
         const airHeightOffset = this.smoothedAirLift * 0.65;
 
@@ -348,23 +356,23 @@ export class CameraRig {
         this.desiredPos.y += height;
 
         // Prevent dipping below road deck on sharp crests
-        const minY = this.playerPos.y + 1.15;
+        const minY = this.playerPos.y + (isFormula ? 0.95 : 1.15);
         if (this.desiredPos.y < minY) this.desiredPos.y = minY;
 
         this.desiredLook
           .copy(this.playerPos)
-          .addScaledVector(this.forward, isFar ? 13.5 : 12.5)
-          .addScaledVector(this.right, this.smoothedLateralShift * 0.3 + turn * 4.5);
-        this.desiredLook.y += (isFar ? 1.3 : 1.15) - this.smoothedAirLift * 0.25;
+          .addScaledVector(this.forward, isFar ? 13.5 : isFormula ? 16.0 : 12.5)
+          .addScaledVector(this.right, this.smoothedLateralShift * 0.3 + turn * (isFormula ? 6.0 : 4.5));
+        this.desiredLook.y += (isFormula ? 0.85 : isFar ? 1.3 : 1.15) - this.smoothedAirLift * 0.25;
 
         // Subtle dynamic Dutch roll during high-G CTR drifts & road banking
         targetRoll =
           -player.roll * 0.22 +
-          (player.drifting ? player.driftDir * 0.026 : 0) +
+          (player.drifting ? player.driftDir * (isFormula ? 0.015 : 0.026) : 0) +
           (Math.abs(player.stuntRollAngle) > 0.2 ? Math.sin(player.stuntRollAngle) * 0.065 : 0);
 
-        const posSpring = clamp(safeDt * (isFar ? 10.5 : 13.0), 0, 1);
-        const lookSpring = clamp(safeDt * 16.5, 0, 1);
+        const posSpring = clamp(safeDt * (isFar ? 10.5 : isFormula ? 16.0 : 13.0), 0, 1);
+        const lookSpring = clamp(safeDt * (isFormula ? 18.0 : 16.5), 0, 1);
         this.currentPos.lerp(this.desiredPos, posSpring);
         this.currentLook.lerp(this.desiredLook, lookSpring);
       }
@@ -416,10 +424,11 @@ export class CameraRig {
       this.camera.rotateZ(this.smoothedRoll);
     }
 
-    // Compute clean peripheral radial Speed Blur ONLY above 38 m/s (~137 km/h) or Nitro/Shockwave!
+    // Compute clean peripheral radial Speed Blur (Arcade > 38 m/s; Formula > 56 m/s ~200 km/h)
+    const blurStart = isFormula ? 56 : 38;
     const rawSpeedBlur =
       state.phase === 'racing'
-        ? clamp((Math.abs(player.speedMs) - 38) / 110, 0, 0.15) +
+        ? clamp((Math.abs(player.speedMs) - blurStart) / 110, 0, 0.16) +
           (player.nitroMode === 'shockwave'
             ? 0.38
             : player.fireTier === 3

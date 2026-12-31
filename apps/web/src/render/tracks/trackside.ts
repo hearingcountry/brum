@@ -30,9 +30,11 @@ interface Style {
 const STYLE: Record<CircuitId, Style> = {
   'jakarta-scbd': { cables: false, street: 110, fence: true, bunting: 190 },
   'jakarta-hi': { cables: false, street: 90, fence: true, bunting: 150 },
+  'jakarta-scbd-hi': { cables: false, street: 120, fence: true, bunting: 220 },
   'surabaya-tunjungan': { cables: true, street: 55, fence: true, bunting: 110 },
   'malang-kayutangan': { cables: true, street: 50, fence: false, bunting: 75 },
   'malang-veteran': { cables: true, street: 45, fence: true, bunting: 120 },
+  'malang-vet-kyt': { cables: true, street: 65, fence: true, bunting: 140 },
   'jogja-malioboro': { cables: true, street: 50, fence: false, bunting: 80 },
   'formula-fiktif': { cables: false, street: 60, fence: true, bunting: 100 },
 };
@@ -412,18 +414,22 @@ export function buildTrackside(kit: Kit): (elapsedSec: number) => void {
     build(s, side);
     pockets.push({ s, side, half });
   };
+  const unifiedWall = circuit.wallFaceInset !== undefined;
   let spot = 0;
-  for (let s = 34; s < len - 20; s += style.street / 2, spot++) {
-    const side = spot % 2 ? 1 : -1;
-    if (cornerCrowd(s, side) || inStand(s, side, 10) || planter(s, side)) continue;
-    const p = kit.at(s, side * 11);
-    if (onSideRoad(p.x, p.z)) continue;
-    const kind = spot % 4;
-    if (kind === 0 && free(s, side, 10.4, 13.4, 2.6)) open(s, side, 4, warung);
-    else if (kind === 1 && free(s, side, 10, 11.3, 2)) open(s, side, 3.5, bikes);
-    else if (kind === 3) onlookers(s, side);
-    else if (free(s, side, 10, 11.4, 1.6)) open(s, side, 3, gerobak);
-    else if (free(s, side, 10, 11.2, 1.5)) open(s, side, 3.5, bikes);
+  // Formula circuits with a unified guardrail keep continuous FIA barriers free of roadside warung cutouts.
+  if (!unifiedWall) {
+    for (let s = 34; s < len - 20; s += style.street / 2, spot++) {
+      const side = spot % 2 ? 1 : -1;
+      if (cornerCrowd(s, side) || inStand(s, side, 10) || planter(s, side)) continue;
+      const p = kit.at(s, side * 11);
+      if (onSideRoad(p.x, p.z)) continue;
+      const kind = spot % 4;
+      if (kind === 0 && free(s, side, 10.4, 13.4, 2.6)) open(s, side, 4, warung);
+      else if (kind === 1 && free(s, side, 10, 11.3, 2)) open(s, side, 3.5, bikes);
+      else if (kind === 3) onlookers(s, side);
+      else if (free(s, side, 10, 11.4, 1.6)) open(s, side, 3, gerobak);
+      else if (free(s, side, 10, 11.2, 1.5)) open(s, side, 3.5, bikes);
+    }
   }
 
   // ---- Barriers, sponsor boards and catch fencing ----
@@ -435,9 +441,11 @@ export function buildTrackside(kit: Kit): (elapsedSec: number) => void {
     for (let i = 0; i < count; i++) {
       const s = (i + 0.5) * step;
       const low = promenade(s);
-      // Pedestrian gaps, so shopfronts, landmarks and the street stalls breathe.
-      if (pockets.some(p => p.side === side && gap(s, p.s) < p.half)) continue;
-      if (cornerCrowd(s, side) || gap(s, 0) < 4 || (i % 16 >= 14 && !inStand(s, side)) || (low && i % 9 > 1)) continue;
+      // Arcade leaves pedestrian/warung gaps; unified Formula walls stay 100% continuous to frame every corner.
+      if (!unifiedWall) {
+        if (pockets.some(p => p.side === side && gap(s, p.s) < p.half)) continue;
+        if (cornerCrowd(s, side) || gap(s, 0) < 4 || (i % 16 >= 14 && !inStand(s, side)) || (low && i % 9 > 1)) continue;
+      }
       const lat = (u: number) => barrierLateral(circuit, spline.sample(u).halfWidth);
       const a = kit.at(s - step / 2, side * lat(s - step / 2)), b = kit.at(s + step / 2, side * lat(s + step / 2));
       const m = kit.at(s, side * lat(s));
@@ -452,7 +460,10 @@ export function buildTrackside(kit: Kit): (elapsedSec: number) => void {
       used.push([x, z]);
       const yaw = Math.atan2(b.x - a.x, b.z - a.z);
       const height = low ? 0.6 : 1;
-      kit.box(x, 0.2 + height / 2, z, PANEL_DEPTH, height, length - 0.06, i % 2 ? '#d5d2c9' : '#c4c1b9', yaw);
+      const panelLen = unifiedWall ? length + 0.04 : length - 0.06;
+      // Concrete base block + galvanized Armco steel double-rib beam on Formula circuits
+      kit.box(x, 0.2 + height / 2, z, PANEL_DEPTH, height, panelLen,
+        unifiedWall ? (i % 2 ? '#c5cbd1' : '#b8c0c8') : (i % 2 ? '#d5d2c9' : '#c4c1b9'), yaw);
       if (run-- <= 0) {
         run = 3 + Math.floor(rand() * 4);
         brand = (brand + 1 + Math.floor(rand() * (BRANDS.length - 1))) % BRANDS.length;
@@ -462,13 +473,25 @@ export function buildTrackside(kit: Kit): (elapsedSec: number) => void {
       const centre = kit.at(s);
       const face = Math.sin(toRoad) * (centre.x - x) + Math.cos(toRoad) * (centre.z - z) > 0 ? toRoad : toRoad + Math.PI;
       const nx = Math.sin(face), nz = Math.cos(face);
-      boards.quad(x + nx * 0.15, 0.2 + height / 2 + 0.03, z + nz * 0.15, face, length - 0.1, height - 0.14, brand);
-      kit.box(x, 0.23 + height, z, 0.3, 0.06, length - 0.06, i % 2 ? '#c4352c' : '#eeeae0', yaw);
+      if (unifiedWall) {
+        // Pressed twin-rail galvanized Armco look with alternating red/white FIA cap + sponsor boards on straights
+        kit.box(x + nx * 0.135, 0.48, z + nz * 0.135, 0.05, 0.18, panelLen, '#d2d8de', yaw);
+        kit.box(x + nx * 0.135, 0.86, z + nz * 0.135, 0.05, 0.18, panelLen, '#dde2e7', yaw);
+        if (Math.floor(s / 48) % 2 === 0) {
+          boards.quad(x + nx * 0.165, 0.2 + height / 2 + 0.03, z + nz * 0.165, face, length - 0.08, height - 0.16, brand);
+        }
+      } else {
+        boards.quad(x + nx * 0.15, 0.2 + height / 2 + 0.03, z + nz * 0.15, face, length - 0.1, height - 0.14, brand);
+      }
+      kit.box(x, 0.23 + height, z, 0.3, 0.06, panelLen, i % 2 ? '#c4352c' : '#eeeae0', yaw);
 
-      // Fast sections: 40 m of fence, then 40 m clear.
-      if (!style.fence || low || Math.floor(s / 40) % 2 || !straight(s) || inStand(s, side)) continue;
+      // Catch fencing: continuous along unified Formula circuits (like Monaco); intermittent on Arcade fast sections.
+      const wantFence = unifiedWall
+        ? !inStand(s, side)
+        : style.fence && !low && Math.floor(s / 40) % 2 === 0 && straight(s) && !inStand(s, side);
+      if (!wantFence) continue;
       const out = 0.1;
-      for (const h of [1.9, 2.6, 3.3]) kit.box(x - nx * out, h, z - nz * out, 0.03, 0.03, length, '#8b959b', yaw);
+      for (const h of [1.9, 2.6, 3.3]) kit.box(x - nx * out, h, z - nz * out, 0.03, 0.03, panelLen, '#8b959b', yaw);
       boards.quad(x - nx * out, 2.3, z - nz * out, face, length, 1.9, NET);
       kit.box(a.x, 2.25, a.z, 0.11, 2.1, 0.11, '#69737a', yaw);
       // Roll-over tip leans in; it stays well outside the racing surface.

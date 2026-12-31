@@ -289,7 +289,7 @@ export class HudCanvas {
     if (typeof player.gear === 'number' && Number.isFinite(player.gear)) {
       if (player.gear < 0) return 'R';
       if (player.gear === 0) return 'N';
-      return `${Math.min(6, Math.round(player.gear))}`;
+      return `${Math.min(8, Math.round(player.gear))}`;
     }
     if (phase === 'countdown') return 'N';
     if (player.speedMs < -1.2) return 'R';
@@ -1144,7 +1144,7 @@ export class HudCanvas {
     ctx.fillText(gearStr, cx, gearY + gearBoxH * 0.52);
 
     // Bold Digital Speedometer Readout
-    const kmh = clamp(Math.round(this.smoothedSpeedKmh), 0, 299);
+    const kmh = clamp(Math.round(this.smoothedSpeedKmh), 0, 399);
     const speedCol =
       player.nitroMode === 'shockwave'
         ? MAGENTA

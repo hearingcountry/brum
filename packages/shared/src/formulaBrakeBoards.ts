@@ -21,8 +21,8 @@ export const BRAKE_BOARD = {
 // cornerS is the corner entry on the spline: the sector start that follows each straight (Kelok Barat, Kelok Selatan).
 export const FORMULA_BRAKE_BOARDS: Partial<Record<CircuitId, readonly { cornerS: number; distanceM: number }[]>> = {
   'formula-fiktif': [
-    { cornerS: 1200, distanceM: 35 },
-    { cornerS: 3952, distanceM: 40 },
+    { cornerS: 1200, distanceM: 45 },
+    { cornerS: 3952, distanceM: 45 },
   ],
 };
 

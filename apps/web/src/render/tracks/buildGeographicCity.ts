@@ -23,6 +23,8 @@ const DRESSING: Partial<Record<CircuitId, Dressing>> = {
 };
 import kayutangan from './kyt-city';
 import veteran from './vet-city';
+import vetkyt from './vetkyt-city';
+import jkthi from './jkthi-city';
 import malioboro from './mlb-city';
 
 const SHOPS = ['KEDAI KOPI','APOTEK','SOTO AYAM','TOKO BUKU','BAKMI','ROTI BAKAR'];
@@ -36,7 +38,24 @@ class Batch {
     this.xyz.push(x,y,z);
     this.uv.push(u,v);
   }
-  fill(ring: Ring, y: number) {
+  fill(ring: Ring, y: number, ridgeBoost = 0) {
+    if (ridgeBoost > 0 && ring.length >= 3) {
+      // Hipped/pitched roof converging to footprint centroid for authentic Indonesian roof silhouettes
+      let cx = 0;
+      let cz = 0;
+      for (const [x, z] of ring) { cx += x; cz += z; }
+      cx /= ring.length;
+      cz /= ring.length;
+      const apex: [number, number] = [cx, cz];
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i]!;
+        const b = ring[(i + 1) % ring.length]!;
+        this.point(a, y, 0, 0);
+        this.point(b, y, 1, 0);
+        this.point(apex, y + ridgeBoost, 0.5, 1);
+      }
+      return;
+    }
     const points = ring.map(([x,z]) => new THREE.Vector2(x,z));
     for (const face of THREE.ShapeUtils.triangulateShape(points, [])) {
       for (const index of face.reverse()) this.point(ring[index]!, y);
@@ -65,8 +84,8 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mo
     root.add(fountain.group);
   }
   // Fictional circuits have no OSM city: an empty City leaves only the road, ground and trackside.
-  const city = (({ 'jakarta-hi': hiCity, 'jakarta-scbd': jakarta, 'surabaya-tunjungan': surabaya,
-    'malang-kayutangan': kayutangan, 'malang-veteran': veteran, 'jogja-malioboro': malioboro }) as Partial<Record<CircuitId, unknown>>)[circuit.id] as City | undefined
+  const city = (({ 'jakarta-hi': hiCity, 'jakarta-scbd': jakarta, 'jakarta-scbd-hi': jkthi, 'surabaya-tunjungan': surabaya,
+    'malang-kayutangan': kayutangan, 'malang-veteran': veteran, 'malang-vet-kyt': vetkyt, 'jogja-malioboro': malioboro }) as Partial<Record<CircuitId, unknown>>)[circuit.id] as City | undefined
     ?? { buildings: [], roads: [], green: [] };
   root.add(buildTrackRoadMesh(circuit, spline).group);
   const solid = (color: string) => new THREE.MeshStandardMaterial({ color });
@@ -118,7 +137,7 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mo
   const windows = new Batch();
   // One instanced board per shop variant: hundreds of facades share a handful of textures.
   const shopBoards = new Map<string, THREE.Matrix4[]>();
-  function frontage(a: [number,number], b: [number,number], h: number, id: number, tower: boolean) {
+  function frontage(a: [number,number], b: [number,number], h: number, id: number, tower: boolean, isLandmark: boolean) {
     const x = (a[0]+b[0])/2, z = (a[1]+b[1])/2;
     const width = Math.hypot(b[0]-a[0],b[1]-a[1]);
     if (width < 4 || h < 4) return;
@@ -142,9 +161,9 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mo
       fixture.updateMatrix();
       details.push([fixture.matrix.clone(),color]);
     };
-    const accent = tower ? '#b4c6cc' : '#f5e3be';
-    // Street-level commercial strips, aligned to the outward wall normal.
-    if(width>8 && distance<33 && id%3!==1 && h>6){
+    const accent = tower ? '#c6d2d9' : '#f2e4c9';
+    // Street-level commercial strips: only on non-landmark low/mid-rise buildings in Arcade mode
+    if (!tower && !isLandmark && mode !== 'formula' && h <= 18 && width > 8 && distance < 30 && id % 3 === 0 && h > 6) {
       const idx=(id+Math.floor(width))%SHOPS.length;
       fixture.rotation.y=Math.atan2(tz*side,-tx*side);
       fixture.position.set(x+tz*side*.62,4.72,z-tx*side*.62);
@@ -157,38 +176,39 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mo
       fixture.rotation.y=Math.atan2(-tz,tx);
       box(0,4.72,.32,6.15,1.6,.53,'#273137');
     }
-    // Recessed glazing, piers and projecting rain canopies.
-    box(0,1.74,0.06,width,3.52,0.12,tower?'#183e50':'#48382e');
-    const bays = Math.ceil(width/(tower?3.8:3));
-    for(let i=0;i<=bays;i++){
-      const u=width*(i/bays-0.5);
-      box(u,1.87,0.19,tower?0.16:0.32,3.74,0.36,accent);
-      if(i===bays) continue;
-      const span=width/bays;
-      const mid=u+span/2;
-      const tile=(id*7+Math.floor(i/2)*3)%4;
-      const edge=(along:number):[number,number]=>[
-        x+tx*along+tz*.16*side,z+tz*along-tx*.16*side
-      ];
-      const left=edge(mid-side*(span/2-.12)), right=edge(mid+side*(span/2-.12));
-      const lo=(tile+.01)/4, hi=(tile+.99)/4;
-      windows.point(left,.26,lo,0); windows.point(right,.26,hi,0); windows.point(right,3.23,hi,1);
-      windows.point(left,.26,lo,0); windows.point(right,3.23,hi,1); windows.point(left,3.23,lo,1);
-      box(mid,.28,.26,span-.22,.19,.54,accent);
-      box(mid,3.31,.24,span-.22,.1,.42,'#e4c49a');
-      if(i%3===0 && distance>15){
-        box(mid,3.57,1.13,span*.68,.065,.24,'#ffe0a9');
-        box(mid,1.45,.23,.07,2.4,.1,'#34434a');
+    if (!isLandmark && !tower) {
+      // Recessed glazing, piers and rain canopies for shophouses / low-rise buildings
+      box(0,1.74,0.06,width,3.52,0.12,'#48382e');
+      const bays = Math.ceil(width/3.2);
+      for(let i=0;i<=bays;i++){
+        const u=width*(i/bays-0.5);
+        box(u,1.87,0.19,0.28,3.74,0.32,accent);
+        if(i===bays) continue;
+        const span=width/bays;
+        const mid=u+span/2;
+        const tile=(id*7+Math.floor(i/2)*3)%4;
+        const edge=(along:number):[number,number]=>[
+          x+tx*along+tz*.16*side,z+tz*along-tx*.16*side
+        ];
+        const left=edge(mid-side*(span/2-.12)), right=edge(mid+side*(span/2-.12));
+        const lo=(tile+.01)/4, hi=(tile+.99)/4;
+        windows.point(left,.26,lo,0); windows.point(right,.26,hi,0); windows.point(right,3.23,hi,1);
+        windows.point(left,.26,lo,0); windows.point(right,3.23,hi,1); windows.point(left,3.23,lo,1);
+        box(mid,.28,.26,span-.22,.19,.48,accent);
+        box(mid,3.31,.24,span-.22,.1,.38,'#e4c49a');
       }
+      box(0,3.77,0.68,width,0.24,1.35,['#994936','#325b51','#b78338'][id%3]!);
+    } else if (tower) {
+      // Clean podium glass + sun-breaker canopy (like Sudirman / Bundaran HI towers)
+      box(0,2.2,0.08,width,4.2,0.14,'#183545');
+      box(0,4.55,0.65,width,0.28,1.3,'#4a5c68');
     }
-    box(0,3.77,0.78,width,0.26,1.65,tower?'#405569':['#994936','#325b51','#b78338'][id%3]!);
     box(0,h,0.12,width,0.38,0.48,accent);
     if(tower){
-      for(let level=12;level<h-3;level+=15) box(0,level,0.08,width,0.46,0.34,'#738d99');
+      for(let level=14;level<h-3;level+=14) box(0,level,0.08,width,0.42,0.30,'#7e95a0');
       if(h>30) for(const u of [-0.48,0.48]) box(width*u,h/2+2,0.17,0.42,h-4,0.42,accent);
     } else {
-      box(0,h-0.62,0.18,width,0.16,0.46,accent);
-      box(0,h+0.45,0,width*0.45,0.92,0.62,accent);
+      box(0,h-0.55,0.18,width,0.18,0.44,accent);
     }
   }
   const landmarks = /^(Pacific Place Mall|Equity Tower|Bursa Efek Jakarta|Gedung Artha Graha|Pacific Century Place|Tunjungan Hotel|Gedung Grahadi|Museum Surabaya|Balai Pemuda|Pasar Tunjungan|DoubleTree)/;
@@ -245,19 +265,40 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mo
         root.add(board);
       }
     }
-    const tower=height>=24 || j;
+    // Break uniform 7 m / 12 m OSM fallback blocks into realistic varied skyline heights
+    let h = height;
+    if (h === 7 || h === 12) {
+      const hRand = ((id * 2654435761) >>> 0) / 4294967296;
+      if (j && h === 12) h = 18 + Math.round(hRand * 44);
+      else if (h === 12) h = 10.5 + Math.round(hRand * 9 * 2) / 2;
+      else h = 6.2 + Math.round(hRand * 4.5 * 2) / 2;
+    }
+    const isLandmark = Boolean(name && landmarks.test(name));
+    const tower = h >= 24 || j;
     const finish = hi && name === 'Menara BCA' ? 0 : hi && name === 'The Plaza' ? 1 :
       hi && name === 'Mandarin Oriental' ? 4 : district ? [2,3,6,7,8,9][id%6]! :
       tower ? (id%4<2?id%2:4+id%2) : 2+id%2;
     const wall=walls[finish]!;
-    roofs[tower?0:district?[1,2,1,3][id%4]!:1]!.fill(ring,height);
+    // Hipped/pitched terracotta & slate roofs on low/mid-rise buildings; flat + mechanical penthouse on towers
+    const ridgeBoost = tower ? 0 : Math.min(2.6, 1.1 + (id % 4) * 0.42);
+    roofs[tower?0:district?[1,2,1,3][id%4]!:1]!.fill(ring, h, ridgeBoost);
+    if (tower && ring.length >= 3) {
+      let cx = 0; let cz = 0;
+      for (const [rx, rz] of ring) { cx += rx; cz += rz; }
+      cx /= ring.length; cz /= ring.length;
+      fixture.position.set(cx, h + 1.4, cz);
+      fixture.rotation.set(0, (id % 4) * 0.4, 0);
+      fixture.scale.set(6 + (id % 5) * 1.4, 2.8, 5 + (id % 3) * 1.2);
+      fixture.updateMatrix();
+      details.push([fixture.matrix.clone(), '#6d7a84']);
+    }
     for(let i=0;i<ring.length;i++){
       const a=ring[i]!, b=ring[(i+1)%ring.length]!;
-      frontage(a,b,height,id,tower);
+      frontage(a, b, h, id, tower, isLandmark);
       const u=Math.hypot(a[0]-b[0],a[1]-b[1])/(tower?24:14);
-      const v=height/(tower?42:10);
-      wall.point(a,-0.5); wall.point(b,-0.5,u); wall.point(b,height,u,v);
-      wall.point(a,-0.5); wall.point(b,height,u,v); wall.point(a,height,0,v);
+      const v=h/(tower?42:10);
+      wall.point(a,-0.5); wall.point(b,-0.5,u); wall.point(b,h,u,v);
+      wall.point(a,-0.5); wall.point(b,h,u,v); wall.point(a,h,0,v);
     }
   });
   if(windows.xyz.length) windows.add(root,shopGlass());

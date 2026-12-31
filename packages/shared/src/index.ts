@@ -6,6 +6,7 @@ export * from './spline.js';
 export * from './tracks/index.js';
 export * from './vehicles.js';
 export * from './formulaGrip.js';
+export * from './formulaPhysics.js';
 export * from './formulaBrakeBoards.js';
 export * from './items.js';
 export * from './gamification.js';
