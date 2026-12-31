@@ -16,10 +16,11 @@ import { KAYUTANGAN } from './landmarks/kayutangan';
 import { VETERAN } from './landmarks/veteran';
 import { MALIOBORO } from './landmarks/malioboro';
 import { TUNJUNGAN } from './landmarks/tunjungan';
+import { IJEN } from './landmarks/ijen';
 
 const DRESSING: Partial<Record<CircuitId, Dressing>> = {
   'surabaya-tunjungan': TUNJUNGAN, 'malang-kayutangan': KAYUTANGAN,
-  'malang-veteran': VETERAN, 'jogja-malioboro': MALIOBORO,
+  'malang-veteran': VETERAN, 'malang-vet-kyt': IJEN, 'jogja-malioboro': MALIOBORO,
 };
 import kayutangan from './kyt-city';
 import veteran from './vet-city';
@@ -78,9 +79,14 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mo
   const root = new THREE.Group();
   const j = circuit.cityId === 'jakarta';
   const hi = circuit.id === 'jakarta-hi';
-  const fountain = hi ? buildBundaranHIFountain('#45576c') : null;
+  const isJkthi = circuit.id === 'jakarta-scbd-hi';
+  const isIjenTrack = circuit.id === 'malang-vet-kyt';
+  const inIjenZone = (x: number, z: number) =>
+    isIjenTrack && x >= -275 && x <= 35 && z >= 395 && z <= 1095;
+  const fountain = (hi || isJkthi) ? buildBundaranHIFountain('#45576c') : null;
   if (fountain) {
-    fountain.group.position.set(11,0,-17);
+    if (isJkthi) fountain.group.position.set(779.1, 0, -1660.3);
+    else fountain.group.position.set(11, 0, -17);
     root.add(fountain.group);
   }
   // Fictional circuits have no OSM city: an empty City leaves only the road, ground and trackside.
@@ -162,8 +168,8 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mo
       details.push([fixture.matrix.clone(),color]);
     };
     const accent = tower ? '#c6d2d9' : '#f2e4c9';
-    // Street-level commercial strips: only on non-landmark low/mid-rise buildings in Arcade mode
-    if (!tower && !isLandmark && mode !== 'formula' && h <= 18 && width > 8 && distance < 30 && id % 3 === 0 && h > 6) {
+    // Street-level commercial strips: only on non-landmark low/mid-rise buildings in Arcade mode (never on Ijen colonial boulevard)
+    if (!tower && !isLandmark && !inIjenZone(x, z) && mode !== 'formula' && h <= 18 && width > 8 && distance < 30 && id % 3 === 0 && h > 6) {
       const idx=(id+Math.floor(width))%SHOPS.length;
       fixture.rotation.y=Math.atan2(tz*side,-tx*side);
       fixture.position.set(x+tz*side*.62,4.72,z-tx*side*.62);
@@ -274,9 +280,11 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mo
       else h = 6.2 + Math.round(hRand * 4.5 * 2) / 2;
     }
     const isLandmark = Boolean(name && landmarks.test(name));
+    const ijenBuilding = ring.length > 0 && inIjenZone(ring[0]![0], ring[0]![1]);
     const tower = h >= 24 || j;
     const finish = hi && name === 'Menara BCA' ? 0 : hi && name === 'The Plaza' ? 1 :
-      hi && name === 'Mandarin Oriental' ? 4 : district ? [2,3,6,7,8,9][id%6]! :
+      hi && name === 'Mandarin Oriental' ? 4 : ijenBuilding ? 2 + (id % 2) :
+      district ? [2,3,6,7,8,9][id%6]! :
       tower ? (id%4<2?id%2:4+id%2) : 2+id%2;
     const wall=walls[finish]!;
     // Hipped/pitched terracotta & slate roofs on low/mid-rise buildings; flat + mechanical penthouse on towers
@@ -338,10 +346,10 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mo
     const side = i%2 ? 1 : -1;
     const s = (i+.5)*spline.length/(2*count);
     const center=spline.sample(s+10).pos;
-    const clearPlaza=hi && Math.hypot(center.x-11,center.z+17)<118;
+    const clearPlaza=(hi && Math.hypot(center.x-11,center.z+17)<118) || inIjenZone(center.x, center.z);
     dummy.scale.setScalar(1);
     placeOnSpline(dummy,spline,s,side*9.15,3.2);
-    if(onRoad(dummy)) dummy.scale.setScalar(0);
+    if(onRoad(dummy) || inIjenZone(dummy.position.x, dummy.position.z)) dummy.scale.setScalar(0);
     dummy.updateMatrix(); poles.setMatrixAt(i,dummy.matrix);
     dummy.position.y+=3.2; dummy.updateMatrix(); lights.setMatrixAt(i,dummy.matrix);
     const size=0.85+0.36*Math.sin(i*17.3)**2;

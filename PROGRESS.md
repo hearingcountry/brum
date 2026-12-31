@@ -18,6 +18,11 @@
 
 ## Riwayat pekerjaan
 
+### 31 Desember 2026 · Perbaikan Bouncing Kendaraan, Jalan Besar Ijen (Idjen Boulevard) & Atlas Fasad 1K · Selesai di Node
+
+- Tujuan dan batas pekerjaan — Menghilangkan *bouncing* visual/kamera di jalan datar (`buildVehicleMesh.ts` `idleBob` & `landingSquash` sensitif + `CameraRig.ts` `roadMicroVibY`), membangun landmark **Jalan Besar Ijen / Idjen Boulevard & Simpang Balapan** pada `malang-vet-kyt` (median taman hijau-merah marun, kerb cat hijau-putih, barisan palem raja tinggi, vila kolonial putih beratap genteng terakota, serta tugu & papan `IDJEN BOULEVARD`), menambahkan air mancur Bundaran HI pada `jakarta-scbd-hi`, serta meningkatkan resolusi & detail atlas fasad gedung (`createSkyscraperFacadeTexture` & `createColonialFacadeTexture` ke 1024×1024 dengan pilaster, bingkai terbenam, dan tirai venetian).
+- Perubahan dan berkas utama — `apps/web/src/render/vehicles/buildVehicleMesh.ts`, `apps/web/src/render/CameraRig.ts`, `apps/web/src/render/tracks/landmarks/ijen.ts` (baru), `apps/web/src/render/tracks/buildGeographicCity.ts`, `apps/web/src/render/materials/paperMaterials.ts`.
+
 ### 31 Desember 2026 · P4 + Paket C · Trek gabungan Jakarta & Malang (Formula) + Perbaikan Bangunan · Selesai di Node
 
 - Tujuan dan batas pekerjaan — Menggabungkan koridor **SCBD–Bundaran HI** (`jakarta-scbd-hi`, 7.121,6 m) dan **Veteran–Kayutangan** (`malang-vet-kyt`, 9.127,5 m) dari data OSM asli (© OpenStreetMap contributors, ODbL 1.0) dengan panjang ≥ 4 km, membuka **mode Formula** pada keduanya sambil mempertahankan keempat rute pendek dan rekor lama, serta memperbaiki visual bangunan di `buildGeographicCity.ts` berdasarkan referensi Street View Bundaran HI & Kayutangan. Uji browser/HP belum dilakukan.

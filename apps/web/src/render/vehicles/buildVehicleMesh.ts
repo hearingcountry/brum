@@ -55,6 +55,7 @@ interface VehicleInternalRefs {
   smoothedSuspensionY: number;
   wheelSpinAngle: number;
   wasGrounded: boolean;
+  maxAirborneMs: number;
   landingSquash: number;
   disposables: {
     geometries: THREE.BufferGeometry[];
@@ -1834,6 +1835,7 @@ export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
     smoothedSuspensionY: 0,
     wheelSpinAngle: 0,
     wasGrounded: true,
+    maxAirborneMs: 0,
     landingSquash: 0,
     disposables,
   };
@@ -1933,21 +1935,21 @@ export function buildVehicleMesh(vehicleId: VehicleId): VehicleVisualRig {
       wheel.rotation.x = refs.wheelSpinAngle;
     }
 
-    // 4. Landing squash-and-stretch + engine idle vibration
-    if (state.grounded && !refs.wasGrounded) {
-      refs.landingSquash = 1.0;
+    // 4. Landing squash-and-stretch (only after real airtime, no artificial road bouncing)
+    if (!state.grounded) {
+      refs.maxAirborneMs = Math.max(refs.maxAirborneMs, state.airborneTimeMs);
+    } else {
+      if (!refs.wasGrounded && refs.maxAirborneMs >= 160) {
+        refs.landingSquash = 1.0;
+      }
+      refs.maxAirborneMs = 0;
     }
     refs.wasGrounded = state.grounded;
     refs.landingSquash = Math.max(0, refs.landingSquash - safeDt * 5.2);
 
-    const idleBob =
-      state.grounded
-        ? Math.sin(elapsedSec * (16 + Math.min(24, Math.abs(state.speedMs) * 0.4))) *
-          (0.012 + Math.min(0.018, Math.abs(state.speedMs) * 0.0004))
-        : 0;
-    const squashAmt = Math.sin(refs.landingSquash * Math.PI) * 0.14;
+    const squashAmt = Math.sin(refs.landingSquash * Math.PI) * 0.08;
     bodyGroup.scale.set(1 + squashAmt * 0.55, 1 - squashAmt, 1 + squashAmt * 0.35);
-    bodyGroup.position.y = idleBob;
+    bodyGroup.position.y = 0;
 
     // 5. Visual CTR drift slip angle, 360 flat-spin, and stun wobble
     const targetDriftAngle = state.drifting ? -state.driftDir * 0.24 : 0;
