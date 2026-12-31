@@ -18,6 +18,13 @@
 
 ## Riwayat pekerjaan
 
+### 31 Desember 2026 · Terapkan Skill Racing Godot (`godot-genre-racing`) · Selesai di Node
+
+- Tujuan dan batas pekerjaan — Memetakan checklist skill racing Godot ke kode Brum yang sudah ada. Sebagian besar sudah terpenuhi (pusat massa rendah `cgHeightM 0.30`, kemudi sensitif kecepatan, kamera kejar dengan pegas-redam tanpa parent kaku, FOV & blur berbasis kecepatan, rubber-banding AI, progres lintasan berbasis spline, ghost 10 Hz, jejak ban prosedural yang dipicu slip, peta kecil dengan cache statis, RPM ke pitch audio, deadzone gamepad). Dua celah ditutup hanya untuk Formula: (1) *draft* slipstream kini memeriksa arah hadap ( cos Δheading > 0,9) selain jarak dan jalur, sehingga lawan yang berputar tidak memberi draft; (2) guncangan kamera kecepatan tinggi berupa dengungan horizontal ±5 mm di atas ~200 km/jam, tanpa gerak vertikal agar tidak kembali memantul. Arcade tidak disentuh.
+- Perubahan dan berkas utama — `packages/shared/src/formulaPhysics.ts` (`formulaDraftActive`), `apps/web/src/engine/VehicleController.ts` (cabang Formula), `apps/web/src/render/CameraRig.ts`, `tests/regression.cjs` (tes draft baru).
+- Verifikasi — `pnpm typecheck` lulus, `pnpm build` lulus, `pnpm test` 65/65 lulus (termasuk 12 jejak SHA-256 Arcade), `git diff --check` bersih.
+- Belum diuji — rasa dengungan kamera di 250–310 km/jam dan efek draft di browser/HP.
+
 ### 31 Desember 2026 · Studi Monaco Astra, Perbaikan Bouncing/Wall-Snag/AI & Shader Fasad Astra · Selesai di Node
 
 - Tujuan dan batas pekerjaan — Mempelajari implementasi referensi `monaco/gpt-6.3-astra-persistent` (`src/car.js`, `src/sim.js`, `src/sim/vehicle.js`, `src/sim/contact.js`, `src/world/city.js`) dan menerapkannya untuk menuntaskan keluhan: (1) redaman kritis suspensi *pitch/roll* (`bodyPitch`/`bodyRoll` 80/18), penghapusan *shift nod* Formula & *boost micro-shake* vertikal kamera agar bebas *bouncing*; (2) gesekan dinding/trotoar Formula ala Astra (`wallRestitution: 0.04`, `wallImpactFriction: 0.06`, `wallScrapeDecelMs2: 0.8`, penyelarasan *yaw* halus) agar menyerempet trotoar/pagar tidak membuat mobil berhenti mendadak; (3) penyeimbangan AI (`AiRacer.ts`) pasca-15 detik & Formula agar tidak menembaki pemimpin lomba terus-menerus dan memberi peluang realistis menyalip dari posisi belakang; (4) atlas fasad arsitektural **1536×1536 (6×6)** dengan shader *per-bay hash* (`createAstraFacadeMaterial`) ala Astra `city.js` untuk variasi jendela, balkon, tirai, dan jalusi tanpa pengulangan ubin.

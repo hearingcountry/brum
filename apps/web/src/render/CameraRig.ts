@@ -386,8 +386,11 @@ export class CameraRig {
     );
 
     const shakeMag = clamp(this.shakeDecay, 0, 1) * 0.36;
+    // Formula sense of speed: faint sideways buzz above ~200 km/h; horizontal only so it never reads as bounce
+    const formulaBuzzM = isFormula ? clamp((Math.abs(player.speedMs) - 55) / 40, 0, 1) * 0.005 : 0;
     const shakeX =
-      (Math.sin(elapsedSec * 57.3) + Math.cos(elapsedSec * 91.7) * 0.5) * shakeMag;
+      (Math.sin(elapsedSec * 57.3) + Math.cos(elapsedSec * 91.7) * 0.5) * shakeMag +
+      Math.sin(elapsedSec * 173.0) * formulaBuzzM;
     const shakeY =
       (Math.cos(elapsedSec * 63.1) + Math.sin(elapsedSec * 83.9) * 0.5) * shakeMag * 0.72 +
       roadMicroVibY;

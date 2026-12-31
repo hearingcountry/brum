@@ -43,6 +43,16 @@ test('Long races preserve finish, vehicle, weather and PB identity', () => {
   delete global.window;
 });
 
+test('Formula draft needs a rival 4.5-28 m ahead, same lane and same heading', () => {
+  const { formulaDraftActive } = load('packages/shared/src/formulaPhysics.ts');
+  assert.equal(formulaDraftActive(10, 0.5, 0.02), true);
+  assert.equal(formulaDraftActive(10, 0.5, Math.PI / 2), false); // rival spun 90 degrees
+  assert.equal(formulaDraftActive(10, 0.5, Math.PI), false); // rival faces the other way
+  assert.equal(formulaDraftActive(30, 0, 0), false);
+  assert.equal(formulaDraftActive(4, 0, 0), false);
+  assert.equal(formulaDraftActive(10, 3.5, 0), false);
+});
+
 test('Finish rolls back as a unit, ranks total time and awards once', async () => {
   const { runsRoutes } = load('apps/worker/src/routes/runs.ts');
   const { leaderboardRoutes } = load('apps/worker/src/routes/leaderboard.ts');
