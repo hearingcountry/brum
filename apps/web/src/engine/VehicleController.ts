@@ -4,6 +4,7 @@ import {
   FIRE_TIER_SPEED_MULT,
   FORMULA_DYNAMICS,
   formulaGripLimitMs2,
+  formulaDraftActive,
   formulaGripLoad,
   getVehicle,
   stepFormulaDynamics,
@@ -809,7 +810,7 @@ export class VehicleController {
           const other = ctx.allRacers[i]!;
           if (other.id === state.id) continue;
           const ds = spline.deltaS(state.splineS, other.splineS);
-          if (ds > 4.5 && ds < 28 && Math.abs(other.lateralX - state.lateralX) < 3.2) {
+          if (formulaDraftActive(ds, other.lateralX - state.lateralX, state.yaw - other.yaw)) {
             inSlipstream = true;
             break;
           }

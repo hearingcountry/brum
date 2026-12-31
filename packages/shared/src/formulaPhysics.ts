@@ -89,6 +89,11 @@ export function formulaMaxSteerRad(speedMs: number): number {
  * Physical maximum steady-state cornering speed (m/s) for a given curvature radius R, accounting for
  * speed-squared aerodynamic downforce. Solves v^2 / R = muEff * (g + 0.5 * rho * clA * v^2 / m).
  */
+/** Formula draft: rival 4.5-28 m ahead, same lane, same heading (cos > 0.9 ~ 25 deg). A spun or crossed car gives none. */
+export function formulaDraftActive(aheadM: number, lateralGapM: number, headingDiffRad: number): boolean {
+  return aheadM > 4.5 && aheadM < 28 && Math.abs(lateralGapM) < 3.2 && Math.cos(headingDiffRad) > 0.9;
+}
+
 export function formulaCornerSpeedLimitMs(
   radiusM: number,
   massKg: number,
