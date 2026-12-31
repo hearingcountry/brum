@@ -1264,9 +1264,9 @@ export class VehicleController {
           newOutVel = -outVel * FORMULA_DYNAMICS.wallRestitution;
           const impactFric = Math.min(Math.abs(tanVel), FORMULA_DYNAMICS.wallImpactFriction * outVel);
           newTanVel = Math.sign(tanVel) * Math.max(0, Math.abs(tanVel) - impactFric);
-          aux.formulaOmega *= 0.45;
-        } else {
           aux.formulaOmega *= 0.85;
+        } else {
+          aux.formulaOmega *= 0.92;
         }
         const scrapeLoss = Math.min(Math.abs(newTanVel), FORMULA_DYNAMICS.wallScrapeDecelMs2 * safeDt);
         newTanVel = Math.sign(newTanVel) * Math.max(0, Math.abs(newTanVel) - scrapeLoss);
@@ -1281,7 +1281,7 @@ export class VehicleController {
         }
         state.vel.x = nvx;
         state.vel.z = nvz;
-        state.yaw = approachAngle(state.yaw, nextProj.sample.yaw, 2.8 * safeDt);
+        state.yaw = approachAngle(state.yaw, nextProj.sample.yaw, 5.5 * safeDt);
 
         // Re-clamp position after yaw/curvature shift so chassis corners never protrude past the unified wall face
         const clampedProj = spline.projectWorldToSpline(state.pos, nextProj.s);
@@ -1389,7 +1389,7 @@ export class VehicleController {
       aux.longAccel >= 0
         ? clamp(aux.longAccel * 0.0042 * pitchScale, 0, 0.085 * pitchScale)
         : clamp(aux.longAccel * 0.0038 * pitchScale, -0.095 * pitchScale, 0);
-    const shiftNodPitch = aux.shiftNodTimerMs > 0 ? -0.024 * pitchScale : 0;
+    const shiftNodPitch = !formula && aux.shiftNodTimerMs > 0 ? -0.024 * pitchScale : 0;
     const stunPitchWobble = isStunned ? Math.cos(ctx.raceTimeMs * 0.022) * 0.065 : 0;
 
     const targetPitch = state.grounded
@@ -1409,12 +1409,12 @@ export class VehicleController {
       ? fourCornerBank + bodyLean * chassisLeanScale + stunRollWobble
       : nextGround.bankAngle * 0.3;
 
-    // Damped spring-mass chassis suspension response (street-weighted weight transfer!)
-    const pitchSpringAcc = (targetPitch - aux.bodyPitch) * 120 - aux.bodyPitchVel * 17;
+    // Critically damped suspension pitch & roll (zero bouncing overshoot)
+    const pitchSpringAcc = (targetPitch - aux.bodyPitch) * 80 - aux.bodyPitchVel * 18;
     aux.bodyPitchVel += pitchSpringAcc * safeDt;
     aux.bodyPitch = clamp(aux.bodyPitch + aux.bodyPitchVel * safeDt, -0.6, 0.65);
 
-    const rollSpringAcc = (targetRoll - aux.bodyRoll) * 115 - aux.bodyRollVel * 16;
+    const rollSpringAcc = (targetRoll - aux.bodyRoll) * 80 - aux.bodyRollVel * 18;
     aux.bodyRollVel += rollSpringAcc * safeDt;
     aux.bodyRoll = clamp(aux.bodyRoll + aux.bodyRollVel * safeDt, -0.65, 0.65);
 

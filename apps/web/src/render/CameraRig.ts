@@ -379,16 +379,10 @@ export class CameraRig {
     // ------------------------------------------------------------------------
     // SCREEN SHAKE + FOV + APPLY TO CAMERA
     // ------------------------------------------------------------------------
-    const boostMicroShake =
-      player.nitroMode === 'shockwave'
-        ? 0.22
-        : player.fireTier === 3
-          ? 0.06
-          : 0;
+    // Only shake on genuine impacts; no continuous vertical shake while boosting
     this.shakeDecay = Math.max(
       this.shakeDecay - safeDt * 3.0,
       state.shakeIntensity,
-      boostMicroShake,
     );
 
     const shakeMag = clamp(this.shakeDecay, 0, 1) * 0.36;

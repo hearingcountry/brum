@@ -737,6 +737,185 @@ export function createColonialFacadeTexture(
   return result;
 }
 
+let cachedAstraAtlas: THREE.CanvasTexture | null = null;
+
+/**
+ * Astra-style 1536x1536 (6x6 grid of 256x256) architectural facade atlas.
+ * Rows 0..5 are distinct building families (classic arcade, balcony flats,
+ * colonial shutters, modern 3-pane curtain wall, heritage olive shutters,
+ * modern penthouse glass); columns 0..5 are per-bay interior/blind variations.
+ */
+function getAstraFacadeAtlas(): THREE.CanvasTexture {
+  if (cachedAstraAtlas) return cachedAstraAtlas;
+
+  const size = 1536;
+  const canvas = createOffscreenCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const rand = mulberry32(330991);
+    const box = (x: number, y: number, w: number, h: number, fill: string) => {
+      ctx.fillStyle = fill;
+      ctx.fillRect(x, y, w, h);
+    };
+    const grad = (x: number, y: number, w: number, h: number, a: string, b: string) => {
+      const g = ctx.createLinearGradient(x, y, x, y + h);
+      g.addColorStop(0, a);
+      g.addColorStop(1, b);
+      box(x, y, w, h, g as unknown as string);
+    };
+
+    for (let row = 0; row < 6; row++) {
+      for (let col = 0; col < 6; col++) {
+        ctx.save();
+        ctx.translate(col * 256, row * 256);
+        ctx.beginPath();
+        ctx.rect(0, 0, 256, 256);
+        ctx.clip();
+
+        const modern = row === 3 || row === 5;
+        grad(0, 0, 256, 256, modern ? '#b4b8b9' : '#dbd8d1', '#fffefa');
+        const y = modern ? 24 : 43;
+        const h = modern ? 192 : 163;
+        const w = [98, 135, 98, 200, 90, 239][row]!;
+        const x = (256 - w) / 2;
+
+        if (!modern) {
+          for (let k = 0; k < 8; k++) {
+            box(0, 32 * k, 256, 1, 'rgba(0,0,0,0.08)');
+            box(0, 32 * k + 1, 256, 1, 'rgba(255,255,255,0.52)');
+          }
+          if (row === 2 || row === 4) {
+            const sc = row === 2 ? ['#43665e', '#638074'] : ['#4a5d4d', '#526858'];
+            for (const lx of [x - 50, x + w + 4]) {
+              box(lx + 4, y + 6, 47, h, 'rgba(0,0,0,0.36)');
+              box(lx, y, 46, h, sc[0]!);
+              for (let ly = y + 8; ly < y + h - 6; ly += 5) {
+                box(lx + 4, ly, 38, 3, sc[1]!);
+                box(lx + 4, ly + 3, 38, 1, 'rgba(0,0,0,0.36)');
+              }
+            }
+          }
+          box(x - 9, y - 4, w + 27, h + 16, 'rgba(0,0,0,0.18)');
+          box(x - 8, y - 9, w + 16, h + 17, '#f9f7f2');
+          box(x - 3, y - 4, w + 8, h + 10, '#868582');
+          if (row !== 1) {
+            box(x - 18, y - 11, w + 36, 7, 'rgba(0,0,0,0.2)');
+            box(x - 19, y - 16, w + 38, 8, '#fffefb');
+            box(x - 18, y + h + 9, w + 41, 8, 'rgba(0,0,0,0.28)');
+            box(x - 19, y + h + 3, w + 38, 7, '#fefef9');
+          }
+        }
+
+        const panes = modern ? 3 : 2;
+        for (let k = 0; k < panes; k++) {
+          const xx = x + (k * w) / panes;
+          const pw = w / panes;
+          const bright = rand() > 0.56;
+          grad(xx, y, pw, h, bright ? '#8394a1' : '#3c4d5d', rand() < 0.42 ? '#2f3d46' : '#12171b');
+          for (let m = 0; m < 4; m++) {
+            box(xx + rand() * pw, y + 40 + rand() * 95, pw * rand() * 0.55, 48 + rand() * 60, 'rgba(20,53,75,0.24)');
+          }
+          if (rand() > 0.49) {
+            const curtain = rand() * 0.75 * pw;
+            for (let m = 0; m < curtain; m += 3) {
+              box(xx + m, y, 3, h, `rgba(227,217,197,${0.18 + rand() * 0.42})`);
+            }
+          }
+          grad(xx, y, pw, h * 0.38, 'rgba(9,17,32,0.48)', 'rgba(16,41,60,0.02)');
+          box(xx, y, 5, h, '#a4a49d');
+          box(xx + 5, y, 3, h, '#13141a');
+          if (!modern) box(xx, y + h * 0.34, pw, 4, '#b5b7b6');
+        }
+
+        if (col === 2 || col === 4) {
+          const len = (col === 2 ? 0.68 : 0.26) * h;
+          box(x, y, w, len + 8, 'rgba(0,0,0,0.42)');
+          for (let sy = 0; sy < len; sy += 4) {
+            box(x, y + sy, w, 3.2, col === 2 ? '#ccc9b9' : '#8f9694');
+          }
+        }
+
+        if (modern || row === 1) {
+          const railing = row === 1 ? '#444441' : '#74777a';
+          box(0, 161, 256, 77, 'rgba(52,96,118,0.26)');
+          for (let i = 0; i < 256; i += row === 1 ? 11 : 64) {
+            box(i, 158, 2.8, 82, railing);
+          }
+          box(0, 156, 256, 3.8, railing);
+          box(0, 155, 256, 1.3, '#fbf5ee');
+          box(0, 232, 256, 10, '#585650');
+          box(0, 242, 256, 12, '#fffef9');
+          if (col % 2 === 0) {
+            for (let n = 0; n < 56; n++) {
+              box(35 + rand() * 76, 201 + rand() * 27, 6, 6, rand() < 0.78 ? '#36402a' : '#df6279');
+            }
+          }
+        } else if (row === 0) {
+          box(x - 11, 145, w + 22, 5, '#3a3933');
+          for (let a = x - 10; a < x + w + 11; a += 10) {
+            box(a, 148, 3, 67, '#323331');
+          }
+        }
+
+        if (row === 5 && col === 5) {
+          grad(0, 0, 256, 110, '#fff5e9', '#cbb9a1');
+          box(0, 109, 256, 3, '#554847');
+        }
+        grad(0, 0, 256, modern ? 92 : 33, modern ? 'rgba(15,14,23,0.46)' : 'rgba(0,0,0,0.14)', 'rgba(32,32,44,0)');
+        ctx.restore();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  sharedTextures.add(tex);
+  cachedAstraAtlas = tex;
+  return tex;
+}
+
+/**
+ * Creates an Astra-style per-bay hashed facade material so adjacent windows and
+ * floors never visibly tile, using `textureGrad` for crisp mipmapping.
+ */
+export function createAstraFacadeMaterial(
+  familyRow: number,
+  tintColor: string = '#ffffff',
+  isGlass: boolean = false,
+  bayScale: number = 4.0,
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    map: getAstraFacadeAtlas(),
+    color: new THREE.Color(tintColor),
+    roughness: isGlass ? 0.24 : 0.78,
+    metalness: isGlass ? 0.26 : 0.04,
+    envMapIntensity: isGlass ? 1.15 : 0.55,
+    side: THREE.DoubleSide,
+  });
+  const row = Math.max(0, Math.min(5, Math.floor(familyRow)));
+  mat.customProgramCacheKey = () => `astra-facade-${row}-${bayScale.toFixed(1)}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `
+      #ifdef USE_MAP
+        vec2 bayUv = vMapUv * ${bayScale.toFixed(2)};
+        vec2 bayId = floor(bayUv);
+        float cell = mod(bayId.x * 13.0 + bayId.y * 17.0 + bayId.x * bayId.y * 3.0 + floor(bayId.y * 0.4), 6.0);
+        vec2 cellUv = vec2(cell, ${(5 - row).toFixed(1)}) + (fract(bayUv) * 0.99 + 0.005);
+        vec4 sampledDiffuseColor = textureGrad(map, cellUv / 6.0, dFdx(bayUv) / 6.0, dFdy(bayUv) / 6.0);
+        diffuseColor *= sampledDiffuseColor;
+      #endif
+      `,
+    );
+  };
+  return mat;
+}
+
 function fitFontSize(
   ctx: CanvasRenderingContext2D,
   text: string,

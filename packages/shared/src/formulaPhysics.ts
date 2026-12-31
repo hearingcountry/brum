@@ -38,10 +38,10 @@ export const FORMULA_DYNAMICS = {
   gearRatios: [17.5, 13.2, 10.3, 8.4, 7.1, 6.15, 5.45, 4.95] as readonly number[],
   maxSpeedCapMs: 95,                     // 342 km/h physical safety cap
   maxReverseMs: 14,
-  /** Coulomb friction ratio on wall impact normal impulse + steady scrape drag (no 0.96^60 wall glue). */
-  wallRestitution: 0.10,
-  wallImpactFriction: 0.30,
-  wallScrapeDecelMs2: 4.5,
+  /** Coulomb friction ratio on wall impact normal impulse + steady scrape drag (smooth Astra-style barrier glide). */
+  wallRestitution: 0.04,
+  wallImpactFriction: 0.06,
+  wallScrapeDecelMs2: 0.8,
 } as const;
 
 const PACEJKA_B = Math.tan(Math.PI / (2 * FORMULA_DYNAMICS.pacejkaC));
