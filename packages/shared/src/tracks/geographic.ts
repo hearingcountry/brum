@@ -5,6 +5,8 @@ import jakarta from './jkt-line.js';
 import surabaya from './sby-line.js';
 import kayutangan from './kyt-line.js';
 import veteran from './vet-line.js';
+import vetkyt from './vetkyt-line.js';
+import jkthi from './jkthi-line.js';
 import malioboro from './mlb-line.js';
 
 interface District {
@@ -13,6 +15,8 @@ interface District {
   offset: number;
   /** Lap length in metres that the sector marks were measured against. */
   sourceLength: number;
+  /** Optional road half-width override (default 7.5 m). */
+  halfWidth?: number;
   /** Medal time multiplier where length alone mispredicts speed (long straights). */
   pace?: number;
   name: string;
@@ -54,6 +58,18 @@ const DISTRICTS: Partial<Record<CircuitId, District>> = {
       [700, 'MT Haryono'], [900, 'Jl. Panjaitan'], [1450, 'Penanggungan'],
       [1950, 'Jl. Bogor'], [2400, 'Jalan Veteran'], [3000, 'Gerbang Veteran UB'],
     ] },
+  'malang-vet-kyt': { line: vetkyt, offset: 0, sourceLength: 9185, pace: 0.9,
+    name: 'Malang · Veteran – Kayutangan', tagline: 'Veteran UB – Ijen – Kayutangan – Kawi – Surabaya', marks: [
+      [0, 'Jl. Veteran UB'], [1250, 'Jl. Jakarta'], [2450, 'Slamet Riyadi'],
+      [3300, 'Kayutangan Heritage'], [4400, 'Alun-Alun · Tugu'], [5450, 'Jl. Kawi'],
+      [6700, 'Jl. Besar Ijen'], [7750, 'Jl. Surabaya'],
+    ] },
+  'jakarta-scbd-hi': { line: jkthi, offset: 0, sourceLength: 7133, halfWidth: 7.0, pace: 0.85,
+    name: 'Jakarta · SCBD – Bundaran HI', tagline: 'SCBD – Sudirman Utara – Bundaran HI – Sudirman Selatan', marks: [
+      [0, 'Sudirman · SCBD'], [1150, 'Semanggi Utara'], [2250, 'Bendungan Hilir'],
+      [3400, 'Bundaran HI'], [4200, 'Dukuh Atas'], [5500, 'Setiabudi · Karet'],
+      [6450, 'Sudirman Selatan'],
+    ] },
   'jogja-malioboro': { line: malioboro, offset: 20, sourceLength: 3231, pace: 0.86,
     name: 'Malioboro · Titik Nol', tagline: 'Malioboro – Margo Mulyo – Titik Nol – Mataram', marks: [
       [0, 'Malioboro'], [300, 'Plaza Malioboro'], [640, 'Kampung Ketandan'],
@@ -71,7 +87,7 @@ export function geographicCircuit(base: CircuitDef): CircuitDef {
   const controlPoints = track.map((_, i): TrackControlPoint => {
     const axis = (k: number) => [1, 4, 6, 4, 1].reduce((sum, w, t) =>
       sum + w * track[(i + t - 2 + track.length) % track.length]![k]!, 0) / 16;
-    return { x: axis(0), z: axis(1), y: 0, bank: 0, halfWidth: 7.5, surface: 'asphalt' };
+    return { x: axis(0), z: axis(1), y: 0, bank: 0, halfWidth: district.halfWidth ?? 7.5, surface: 'asphalt' };
   });
   // One spline per circuit (it only reads the control points): the worker pays this at startup.
   const spline = new TrackSpline({ ...base, controlPoints });

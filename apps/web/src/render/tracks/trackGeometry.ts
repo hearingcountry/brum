@@ -4,7 +4,8 @@ import {
   addPaperCutEdge,
   createPaperMaterial,
   createSignTexture,
-  getAsphaltMicroBumpTexture,
+  getAsphaltNormalTexture,
+  getGritNoiseTexture,
 } from '../materials/paperMaterials';
 
 export interface TrackRoadMeshResult {
@@ -171,6 +172,7 @@ function createRoadSurfaceTexture(
   baseAsphalt: string,
   surface: SurfaceType,
   accentNeon: string,
+  isFormulaTrack: boolean = false,
 ): THREE.CanvasTexture {
   const w = 1024;
   const h = 1024;
@@ -319,21 +321,23 @@ function createRoadSurfaceTexture(
       drawWheelTrack(w * 0.79, 56);
     }
 
-    // Solid outer shoulder edge lines (crisp weathered thermoplast paint)
-    ctx.fillStyle = surface === 'tunnel' ? accentNeon : 'rgba(244, 241, 232, 0.88)';
-    ctx.fillRect(26, 0, 16, h);
-    ctx.fillRect(w - 42, 0, 16, h);
+    // Solid outer shoulder edge lines (crisp weathered thermoplast paint; FIA white limits on Formula circuits)
+    ctx.fillStyle = surface === 'tunnel' ? accentNeon : isFormulaTrack ? 'rgba(248, 248, 246, 0.94)' : 'rgba(244, 241, 232, 0.88)';
+    ctx.fillRect(isFormulaTrack ? 18 : 26, 0, isFormulaTrack ? 22 : 16, h);
+    ctx.fillRect(w - (isFormulaTrack ? 40 : 42), 0, isFormulaTrack ? 22 : 16, h);
 
-    // Multi-lane dashed white stripes
-    ctx.fillStyle = 'rgba(248, 245, 238, 0.84)';
-    const dashPositions = surface === 'busway' ? [0.68] : [0.34, 0.66];
-    for (const u of dashPositions) {
-      const lx = Math.round(w * u) - 7;
-      ctx.fillRect(lx, 60, 14, 340);
-      ctx.fillRect(lx, 572, 14, 340);
+    // Multi-lane dashed white stripes (street circuits only; FIA Formula tracks keep clean racing tarmac)
+    if (!isFormulaTrack) {
+      ctx.fillStyle = 'rgba(248, 245, 238, 0.84)';
+      const dashPositions = surface === 'busway' ? [0.68] : [0.34, 0.66];
+      for (const u of dashPositions) {
+        const lx = Math.round(w * u) - 7;
+        ctx.fillRect(lx, 60, 14, 340);
+        ctx.fillRect(lx, 572, 14, 340);
+      }
     }
 
-    if(surface==='asphalt'){
+    if (surface === 'asphalt' && !isFormulaTrack) {
       // Saw-cut utility repairs with tar seams and worn shoulders.
       for(const u of [.13,.82]){
         const y=u<.5?h*.22:h*.76;
@@ -347,8 +351,8 @@ function createRoadSurfaceTexture(
         }
       }
     }
-    // Crisp weathered yellow dashed centerline on main asphalt/bridge/tunnel roads
-    if (surface !== 'busway' && surface !== 'cobble') {
+    // Crisp weathered yellow dashed centerline on main asphalt/bridge/tunnel street roads
+    if (!isFormulaTrack && surface !== 'busway' && surface !== 'cobble') {
       ctx.fillStyle = surface === 'tunnel' ? '#FFD54F' : 'rgba(245, 206, 84, 0.76)';
       ctx.fillRect(w * 0.5 - 6, 48, 12, 384);
       ctx.fillRect(w * 0.5 - 6, 560, 12, 384);
@@ -614,6 +618,8 @@ function buildRoadDeckAndGroups(
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
+  // Per-vertex metric coordinates: (lateralM, chainageS, halfWidthM) for Astra-style metric asphalt detail
+  const roadMetrics: number[] = [];
 
   for (let i = 0; i <= segments; i++) {
     const s = (i / segments) * spline.length;
@@ -629,6 +635,7 @@ function buildRoadDeckAndGroups(
     );
     normals.push(smp.up.x, smp.up.y, smp.up.z);
     uvs.push(0, v);
+    roadMetrics.push(-hw, s, hw);
 
     // Right edge (u=1)
     positions.push(
@@ -638,6 +645,7 @@ function buildRoadDeckAndGroups(
     );
     normals.push(smp.up.x, smp.up.y, smp.up.z);
     uvs.push(1, v);
+    roadMetrics.push(hw, s, hw);
   }
 
   // Bucket quad indices by surface type so we get 1 clean draw call per active surface
@@ -662,6 +670,7 @@ function buildRoadDeckAndGroups(
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geom.setAttribute('roadMetric', new THREE.Float32BufferAttribute(roadMetrics, 3));
 
   let offset = 0;
   for (let m = 0; m < buckets.length; m++) {
@@ -673,17 +682,64 @@ function buildRoadDeckAndGroups(
   }
   geom.setIndex(indices);
 
-  const asphaltBump = getAsphaltMicroBumpTexture();
+  const isFormulaTrack = circuit.wallFaceInset !== undefined;
+  const asphaltNormal = getAsphaltNormalTexture();
+  const gritNoise = getGritNoiseTexture();
   const materials = surfaceList.map((surf) => {
-    const tex = createRoadSurfaceTexture(circuit.palette.asphalt, surf, circuit.palette.accentNeon);
-    return new THREE.MeshStandardMaterial({
+    const tex = createRoadSurfaceTexture(
+      circuit.palette.asphalt,
+      surf,
+      circuit.palette.accentNeon,
+      isFormulaTrack,
+    );
+    const mat = new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: surf === 'cobble' ? 0.86 : 0.63,
-      metalness: 0.06,
-      envMapIntensity: 0.45,
-      bumpMap: asphaltBump,
-      bumpScale: surf === 'cobble' ? 0.014 : 0.008,
+      roughness: surf === 'cobble' ? 0.88 : 0.78,
+      metalness: 0.05,
+      envMapIntensity: 0.58,
+      normalMap: asphaltNormal,
+      normalScale: new THREE.Vector2(surf === 'cobble' ? 0.95 : 0.68, surf === 'cobble' ? 0.95 : 0.68),
     });
+
+    if (surf !== 'cobble') {
+      // Monaco Astra-inspired metric asphalt micro-grit, bitumen blotches, rubbered racing line & gutter edge
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uGritNoise = { value: gritNoise };
+        shader.vertexShader =
+          'attribute vec3 roadMetric;\nvarying vec3 vRoadMetric;\n' +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            '#include <begin_vertex>\nvRoadMetric = roadMetric;',
+          );
+        shader.fragmentShader =
+          'uniform sampler2D uGritNoise;\nvarying vec3 vRoadMetric;\n' +
+          shader.fragmentShader
+            .replace(
+              '#include <map_fragment>',
+              `#include <map_fragment>
+              vec2 rmP = vRoadMetric.xy;
+              float rmHw = max(4.0, vRoadMetric.z);
+              vec4 rmFleck = texture2D(uGritNoise, rmP * vec2(0.18, 0.09));
+              vec4 rmBroad = texture2D(uGritNoise, rmP * vec2(0.018, 0.008));
+              float rmFine = texture2D(uGritNoise, rmP * vec2(0.85, 0.65)).r;
+              float rmEdge = 1.0 - smoothstep(0.05, 1.15, rmHw - abs(rmP.x));
+              float rmTrackL = exp(-pow((abs(rmP.x) - rmHw * 0.34) * 0.68, 2.0));
+              float rmRubber = rmTrackL * (0.45 + 0.55 * rmBroad.a);
+              float rmSeam = 1.0 - smoothstep(0.01, 0.055, abs(rmP.x - 0.15 * (rmBroad.g - 0.5)));
+              float rmMod = clamp(0.92 + 0.16 * (rmBroad.a - 0.5) + 0.10 * (rmFleck.r - 0.5) + 0.08 * (rmFine - 0.5), 0.74, 1.18);
+              rmMod *= 1.0 - 0.16 * rmRubber - 0.18 * rmEdge - 0.14 * rmSeam * ${isFormulaTrack ? '0.35' : '0.85'};
+              diffuseColor.rgb *= rmMod;`,
+            )
+            .replace(
+              '#include <roughnessmap_fragment>',
+              `#include <roughnessmap_fragment>
+              float rmPolished = clamp(rmRubber * 0.42 + (rmBroad.a - 0.5) * 0.22 - (rmFine - 0.5) * 0.09, -0.18, 0.24);
+              roughnessFactor = clamp(roughnessFactor - rmPolished + rmEdge * 0.08, 0.14, 0.96);`,
+            );
+      };
+      mat.customProgramCacheKey = () => `brum-asphalt-pbr-${isFormulaTrack ? 'f' : 's'}`;
+    }
+    return mat;
   });
 
   const roadMesh = new THREE.Mesh(geom, materials);
@@ -779,30 +835,35 @@ function buildCurbsSidewalksAndUnderside(
     return g;
   };
 
-  // 1. Alternating Curbs (Left & Right) — road edge up to +0.20m curb top
-  const curbTex = createCurbTexture(circuit.palette.curbA, circuit.palette.curbB);
+  // 1. Alternating Curbs (Left & Right) — FIA red-white racing kerbs on Formula circuits, city palette on Arcade
+  const isFormulaTrack = circuit.wallFaceInset !== undefined;
+  const curbTex = createCurbTexture(
+    isFormulaTrack ? '#D62828' : circuit.palette.curbA,
+    isFormulaTrack ? '#F4F2EC' : circuit.palette.curbB,
+  );
   const curbMat = createPaperMaterial('#FFFFFF', {
     map: curbTex,
-    roughness: 0.9,
+    roughness: isFormulaTrack ? 0.72 : 0.9,
     flatShading: false,
   });
+  const curbRepeat = isFormulaTrack ? 3.2 : 4.0;
 
   // Left curb inner riser + top cap
   const leftCurbRiser = new THREE.Mesh(
-    buildRibbon((hw) => -(hw + 0.14), () => 0.2, (hw) => -hw, () => 0.0, 4.0),
+    buildRibbon((hw) => -(hw + 0.14), () => 0.2, (hw) => -hw, () => 0.0, curbRepeat),
     curbMat,
   );
   const leftCurbTop = new THREE.Mesh(
-    buildRibbon((hw) => -(hw + 0.65), () => 0.2, (hw) => -(hw + 0.14), () => 0.2, 4.0),
+    buildRibbon((hw) => -(hw + 0.65), () => 0.2, (hw) => -(hw + 0.14), () => 0.2, curbRepeat),
     curbMat,
   );
   // Right curb inner riser + top cap
   const rightCurbRiser = new THREE.Mesh(
-    buildRibbon((hw) => hw, () => 0.0, (hw) => hw + 0.14, () => 0.2, 4.0),
+    buildRibbon((hw) => hw, () => 0.0, (hw) => hw + 0.14, () => 0.2, curbRepeat),
     curbMat,
   );
   const rightCurbTop = new THREE.Mesh(
-    buildRibbon((hw) => hw + 0.14, () => 0.2, (hw) => hw + 0.65, () => 0.2, 4.0),
+    buildRibbon((hw) => hw + 0.14, () => 0.2, (hw) => hw + 0.65, () => 0.2, curbRepeat),
     curbMat,
   );
   for (const m of [leftCurbRiser, leftCurbTop, rightCurbRiser, rightCurbTop]) {

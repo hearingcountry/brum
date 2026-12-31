@@ -36,6 +36,8 @@ export interface ArchitecturalFacadeTextures {
 
 let cachedPaperGrain: THREE.CanvasTexture | null = null;
 let cachedAsphaltBump: THREE.CanvasTexture | null = null;
+let cachedAsphaltNormal: THREE.DataTexture | null = null;
+let cachedGritNoise: THREE.DataTexture | null = null;
 const sharedTextures = new Set<THREE.Texture>();
 const skyscraperFacadeCache = new Map<string, ArchitecturalFacadeTextures>();
 const colonialFacadeCache = new Map<string, ArchitecturalFacadeTextures>();
@@ -44,7 +46,13 @@ const sheetImageCache = new Map<string, Promise<HTMLImageElement>>();
 /** Returns true if the given texture belongs to the global material cache and must NOT be disposed on track switch. */
 export function isSharedTexture(tex: THREE.Texture | null | undefined): boolean {
   if (!tex) return false;
-  return tex === cachedPaperGrain || tex === cachedAsphaltBump || sharedTextures.has(tex);
+  return (
+    tex === cachedPaperGrain ||
+    tex === cachedAsphaltBump ||
+    tex === cachedAsphaltNormal ||
+    tex === cachedGritNoise ||
+    sharedTextures.has(tex)
+  );
 }
 
 function createOffscreenCanvas(width: number, height: number): HTMLCanvasElement {
@@ -169,6 +177,100 @@ export function getAsphaltMicroBumpTexture(): THREE.CanvasTexture {
   tex.repeat.set(6, 12);
   tex.needsUpdate = true;
   cachedAsphaltBump = tex;
+  sharedTextures.add(tex);
+  return tex;
+}
+
+/**
+ * Procedural 256x256 tangent-space OpenGL normal map for mineral-aggregate racing asphalt.
+ * Built from multi-scale aggregate heightfield derivatives so sunlight catches road grain cleanly.
+ */
+export function getAsphaltNormalTexture(): THREE.DataTexture {
+  if (cachedAsphaltNormal) return cachedAsphaltNormal;
+  const n = 256;
+  const rand = mulberry32(80802031);
+  const height = new Float32Array(n * n);
+  for (let i = 0; i < n * n; i++) {
+    // Aggregate pebbles + fine grit
+    const coarse = rand() > 0.86 ? (rand() - 0.35) * 1.4 : 0;
+    height[i] = (rand() - 0.5) * 0.7 + (rand() - 0.5) * 0.45 + coarse;
+  }
+  const data = new Uint8Array(n * n * 4);
+  const hAt = (x: number, y: number) => height[((y + n) % n) * n + ((x + n) % n)]!;
+  const strength = 2.1;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const dx = (hAt(x + 1, y) - hAt(x - 1, y)) * strength;
+      const dy = (hAt(x, y + 1) - hAt(x, y - 1)) * strength;
+      const inv = 1 / Math.hypot(dx, dy, 1);
+      const idx = (y * n + x) * 4;
+      data[idx] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 8;
+  tex.repeat.set(6, 12);
+  tex.needsUpdate = true;
+  cachedAsphaltNormal = tex;
+  sharedTextures.add(tex);
+  return tex;
+}
+
+/**
+ * Multi-channel seamless RGBA detail/patina noise (inspired by Monaco Astra's noiseTexture).
+ * R: fine aggregate chip, G/B: smoothed gradient, A: broad organic bitumen/weathering field.
+ */
+export function getGritNoiseTexture(): THREE.DataTexture {
+  if (cachedGritNoise) return cachedGritNoise;
+  const n = 256;
+  const rand = mulberry32(94547);
+  const raw = new Float32Array(n * n);
+  const broad = new Float32Array(n * n);
+  for (let i = 0; i < n * n; i++) {
+    raw[i] = rand();
+    broad[i] = rand();
+  }
+  const pixels = new Uint8Array(n * n * 4);
+  const at = (arr: Float32Array, x: number, y: number) => arr[((y + n) % n) * n + ((x + n) % n)]!;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      let blur = 0;
+      let dx = 0;
+      let dy = 0;
+      let wSum = 0;
+      for (let v = -2; v <= 2; v++) {
+        for (let u = -2; u <= 2; u++) {
+          const w = Math.exp(-0.45 * (u * u + v * v));
+          const val = at(broad, x + u, y + v);
+          blur += val * w;
+          dx += (val - 0.5) * u * w;
+          dy += (val - 0.5) * v * w;
+          wSum += w;
+        }
+      }
+      const idx = (y * n + x) * 4;
+      pixels[idx] = Math.round(raw[y * n + x]! * 255);
+      pixels[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + (dx / wSum) * 140)));
+      pixels[idx + 2] = Math.max(0, Math.min(255, Math.round(128 + (dy / wSum) * 140)));
+      pixels[idx + 3] = Math.max(0, Math.min(255, Math.round((blur / wSum) * 255)));
+    }
+  }
+  const tex = new THREE.DataTexture(pixels, n, n, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  cachedGritNoise = tex;
   sharedTextures.add(tex);
   return tex;
 }

@@ -21,8 +21,8 @@ const MODE_RULES: Record<RaceMode, Record<RaceModeAction, boolean>> = {
   formula: { hop: false, drift: true, spin360: false, driftBoost: false, nitro: false, item: false, ramp: false, boostPad: false, traffic: false },
 };
 
-/** Formula is enabled on these circuits only. Add an ID here to open another circuit to Formula. */
-const FORMULA_CIRCUIT_IDS: readonly CircuitId[] = ['formula-fiktif'];
+/** Formula is enabled on these circuits. Add an ID here to open another circuit to Formula. */
+const FORMULA_CIRCUIT_IDS: readonly CircuitId[] = ['formula-fiktif', 'malang-vet-kyt', 'jakarta-scbd-hi'];
 
 export function isActionAllowed(mode: RaceMode, action: RaceModeAction): boolean {
   return MODE_RULES[mode][action];
@@ -77,6 +77,7 @@ export function circuitForMode(circuit: CircuitDef, mode: RaceMode): CircuitDef 
   if (mode === 'arcade') return circuit;
   return {
     ...circuit,
+    wallFaceInset: circuit.wallFaceInset ?? 0.8,
     ramps: isActionAllowed(mode, 'ramp') ? circuit.ramps : [],
     boostPads: isActionAllowed(mode, 'boostPad') ? circuit.boostPads : [],
     itemBoxes: isActionAllowed(mode, 'item') ? circuit.itemBoxes : [],

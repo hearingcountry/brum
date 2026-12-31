@@ -139,13 +139,13 @@ const FRAGMENT_SHADER = /* glsl */ `
       col += vec3(0.11, 0.065, 0.015) * sunBand * uHeatShimmer * 0.35;
     }
 
-    // 8. Clean Filmic Contrast + Subtle Warm Golden Highlight Sheen + Micro-Film Grain
+    // 8. Clean Filmic Contrast + Subtle HDR Highlight Bloom Lift + Micro-Film Grain
     float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    // Gentle sunlit highlight golden lift (crisp Meter Down sunlit glow without muddying shadows)
-    float hiMask = smoothstep(0.55, 1.35, lum);
-    col += vec3(0.032, 0.020, 0.005) * hiMask;
-    // Subtle crisp filmic micro-contrast
-    col = max(vec3(0.0), (col - 0.015) * 1.035);
+    // Soft sunlit highlight bloom lift (crisp Riviera/Monaco sunlit sheen without muddying shadows)
+    float hiMask = smoothstep(0.62, 1.45, lum);
+    col += col * (0.08 * hiMask) + vec3(0.026, 0.018, 0.006) * hiMask;
+    // Crisp filmic micro-contrast
+    col = max(vec3(0.0), (col - 0.012) * 1.04);
 
     if (uGrainStrength > 0.0005) {
       float grainCap = min(uGrainStrength, 0.004);
@@ -175,15 +175,19 @@ export class BrumPostShader {
     this.width = Math.max(1, Math.floor(width));
     this.height = Math.max(1, Math.floor(height));
 
-    const type = renderer.capabilities.isWebGL2
+    const isWebGL2 = renderer.capabilities.isWebGL2;
+    const type = isWebGL2
       ? THREE.HalfFloatType
       : THREE.UnsignedByteType;
 
+    // Hardware 4x MSAA on WebGL2 renderbuffer keeps edges razor-sharp even when post FX are active
+    const maxSamples = isWebGL2 ? Math.min(4, renderer.capabilities.maxSamples || 0) : 0;
     this.target = new THREE.WebGLRenderTarget(this.width, this.height, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
       type,
+      samples: maxSamples,
       depthBuffer: true,
       stencilBuffer: false,
     });

@@ -68,9 +68,11 @@ const WEATHER_OPTIONS: Array<{ id: WeatherId; label: string; shortLabel: string;
 const CIRCUIT_LOCATION_SUBTITLES: Record<CircuitId, string> = {
   'jakarta-hi': 'Jakarta · Bundaran HI',
   'jakarta-scbd': 'Jakarta · SCBD 1:1',
+  'jakarta-scbd-hi': 'Jakarta · SCBD – Bundaran HI (7,1 km)',
   'surabaya-tunjungan': 'Surabaya · Tunjungan 1:1',
   'malang-kayutangan': 'Malang · Kayutangan 1:1',
   'malang-veteran': 'Malang · Veteran & Kampus UB 1:1',
+  'malang-vet-kyt': 'Malang · Veteran – Kayutangan (9,1 km)',
   'jogja-malioboro': 'Yogyakarta · Malioboro 1:1',
   'formula-fiktif': 'Fiktif · Lintasan Formula',
 };
@@ -78,9 +80,11 @@ const CIRCUIT_LOCATION_SUBTITLES: Record<CircuitId, string> = {
 const CIRCUIT_SHORT_LABELS: Record<CircuitId, string> = {
   'jakarta-hi': 'Bundaran HI',
   'jakarta-scbd': 'Jakarta SCBD',
+  'jakarta-scbd-hi': 'SCBD–HI',
   'surabaya-tunjungan': 'Surabaya Tunjungan',
   'malang-kayutangan': 'Kayutangan',
   'malang-veteran': 'Veteran UB',
+  'malang-vet-kyt': 'Veteran–Kayutangan',
   'jogja-malioboro': 'Malioboro',
   'formula-fiktif': 'Formula Fiktif',
 };
