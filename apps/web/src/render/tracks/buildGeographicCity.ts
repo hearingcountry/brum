@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { formulaBrakeBoards, type CircuitDef, type CircuitId, type RaceMode, type TrackSpline } from '@brum/shared';
 import type { WorldTrackBuild } from '../../contracts';
 import { buildTrackRoadMesh, placeOnSpline } from './trackGeometry';
-import { createColonialFacadeTexture, createSkyscraperFacadeTexture, createSignTexture, createWetStreak, getGroundTexture, isSharedTexture } from '../materials/paperMaterials';
+import { createAstraFacadeMaterial, createColonialFacadeTexture, createSkyscraperFacadeTexture, createSignTexture, createWetStreak, getGroundTexture, isSharedTexture } from '../materials/paperMaterials';
 import hiCity from './hi-city';
 import { buildBundaranHIFountain } from './buildJakartaSCBD';
 import jakarta from './jkt-city';
@@ -319,10 +319,23 @@ export function buildGeographicCity(circuit: CircuitDef, spline: TrackSpline, mo
     root.add(signs);
   }
   addTiled(root,new THREE.BoxGeometry(),solid('#ffffff'),details,false,true);
-  walls.forEach((wall,i)=>{
-    const {map,emissiveMap}=finishes[i]!;
-    wall.add(root,new THREE.MeshStandardMaterial({map,emissiveMap,emissive:0xffdb9a,
-      emissiveIntensity:0.38,roughness:i<2?0.32:0.78,metalness:i<2?0.22:0}));
+  const astraSpecs: [number, string, boolean, number][] = [
+    [3, '#d7e9f5', true, 5.5],   // 0: modern blue glass tower
+    [5, '#efe4d0', true, 5.5],   // 1: warm champagne glass tower
+    [2, '#f7ead6', false, 3.6],  // 2: cream colonial shuttered
+    [4, '#e7d0b3', false, 3.6],  // 3: warm ochre colonial
+    [3, '#c7dde8', true, 5.5],   // 4: cool silver-blue tower
+    [5, '#e8eef2', true, 5.5],   // 5: bright penthouse tower
+    ...(district ? [
+      [1, '#e1efe8', false, 3.6] as [number, string, boolean, number], // 6: mint balcony flats
+      [0, '#f3d3c2', false, 3.6] as [number, string, boolean, number], // 7: coral classic
+      [2, '#d5e4f0', false, 3.6] as [number, string, boolean, number], // 8: sky colonial
+      [4, '#f0e0aa', false, 3.6] as [number, string, boolean, number], // 9: butter heritage
+    ] : []),
+  ];
+  walls.forEach((wall, i) => {
+    const [row, tint, isGlass, bayScale] = astraSpecs[i] ?? [0, '#ffffff', false, 4.0];
+    wall.add(root, createAstraFacadeMaterial(row, tint, isGlass, bayScale));
   });
   roofs[0]!.add(root,solid('#899196'));
   ['#a65d48','#874536','#8d9391'].forEach((color,i)=>{

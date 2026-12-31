@@ -18,6 +18,11 @@
 
 ## Riwayat pekerjaan
 
+### 31 Desember 2026 · Studi Monaco Astra, Perbaikan Bouncing/Wall-Snag/AI & Shader Fasad Astra · Selesai di Node
+
+- Tujuan dan batas pekerjaan — Mempelajari implementasi referensi `monaco/gpt-6.3-astra-persistent` (`src/car.js`, `src/sim.js`, `src/sim/vehicle.js`, `src/sim/contact.js`, `src/world/city.js`) dan menerapkannya untuk menuntaskan keluhan: (1) redaman kritis suspensi *pitch/roll* (`bodyPitch`/`bodyRoll` 80/18), penghapusan *shift nod* Formula & *boost micro-shake* vertikal kamera agar bebas *bouncing*; (2) gesekan dinding/trotoar Formula ala Astra (`wallRestitution: 0.04`, `wallImpactFriction: 0.06`, `wallScrapeDecelMs2: 0.8`, penyelarasan *yaw* halus) agar menyerempet trotoar/pagar tidak membuat mobil berhenti mendadak; (3) penyeimbangan AI (`AiRacer.ts`) pasca-15 detik & Formula agar tidak menembaki pemimpin lomba terus-menerus dan memberi peluang realistis menyalip dari posisi belakang; (4) atlas fasad arsitektural **1536×1536 (6×6)** dengan shader *per-bay hash* (`createAstraFacadeMaterial`) ala Astra `city.js` untuk variasi jendela, balkon, tirai, dan jalusi tanpa pengulangan ubin.
+- Perubahan dan berkas utama — `packages/shared/src/formulaPhysics.ts`, `apps/web/src/engine/VehicleController.ts`, `apps/web/src/engine/AiRacer.ts`, `apps/web/src/render/CameraRig.ts`, `apps/web/src/render/materials/paperMaterials.ts`, `apps/web/src/render/tracks/buildGeographicCity.ts`.
+
 ### 31 Desember 2026 · Perbaikan Bouncing Kendaraan, Jalan Besar Ijen (Idjen Boulevard) & Atlas Fasad 1K · Selesai di Node
 
 - Tujuan dan batas pekerjaan — Menghilangkan *bouncing* visual/kamera di jalan datar (`buildVehicleMesh.ts` `idleBob` & `landingSquash` sensitif + `CameraRig.ts` `roadMicroVibY`), membangun landmark **Jalan Besar Ijen / Idjen Boulevard & Simpang Balapan** pada `malang-vet-kyt` (median taman hijau-merah marun, kerb cat hijau-putih, barisan palem raja tinggi, vila kolonial putih beratap genteng terakota, serta tugu & papan `IDJEN BOULEVARD`), menambahkan air mancur Bundaran HI pada `jakarta-scbd-hi`, serta meningkatkan resolusi & detail atlas fasad gedung (`createSkyscraperFacadeTexture` & `createColonialFacadeTexture` ke 1024×1024 dengan pilaster, bingkai terbenam, dan tirai venetian).

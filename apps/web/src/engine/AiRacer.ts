@@ -412,12 +412,19 @@ export class AiRacerManager {
     let throttle = 0.96 * rt.personality.skillPace;
 
     if (!racer.finished && !ctx.player.finished) {
+      const postTrace = isFormula || ctx.raceTimeMs >= 15000;
       if (gapToPlayerM < -65) {
-        // Behind player: gentle catch-up boost so pack stays exciting
+        // Behind player: gentle catch-up boost (less punishing after 15s / in Formula)
         const catchup = clamp((-gapToPlayerM - 65) / 140, 0, 1);
-        throttle = clamp(throttle + 0.08 + catchup * 0.12, 0.85, 1.0);
+        throttle = postTrace
+          ? clamp(throttle + 0.03 + catchup * 0.06, 0.85, 0.99)
+          : clamp(throttle + 0.08 + catchup * 0.12, 0.85, 1.0);
+      } else if (postTrace && gapToPlayerM > 35) {
+        // Ahead of player: ease off fairly so player can overtake from last place
+        const ease = clamp((gapToPlayerM - 35) / 110, 0, 1);
+        throttle = clamp(throttle - 0.08 - ease * 0.14, 0.72, 0.90);
       } else if (gapToPlayerM > 75) {
-        // Way ahead of player: ease off slightly so player can catch up with Blue Fire!
+        // Legacy < 15s window
         const ease = clamp((gapToPlayerM - 75) / 150, 0, 1);
         throttle = clamp(throttle - 0.06 - ease * 0.11, 0.78, 0.96);
       }
@@ -486,19 +493,19 @@ export class AiRacerManager {
       rt.itemDecisionCooldownMs <= 0
     ) {
       const item = racer.heldItem;
+      const postTrace = ctx.raceTimeMs >= 15000;
       if (item === 'kopi-nitro') {
         if (onStraight) {
           itemJustPressed = true;
-          rt.itemDecisionCooldownMs = 1800;
+          rt.itemDecisionCooldownMs = postTrace ? 5200 : 1800;
         }
       } else if (item === 'strobo-shield') {
-        // Use defensively in traffic or when close to rivals
         itemJustPressed = true;
-        rt.itemDecisionCooldownMs = 2000;
+        rt.itemDecisionCooldownMs = postTrace ? 5200 : 2000;
       } else if (item === 'emak-curse') {
-        if (racer.rank > 1) {
+        if (racer.rank > 1 && (!postTrace || gapToPlayerM < -80)) {
           itemJustPressed = true;
-          rt.itemDecisionCooldownMs = 2500;
+          rt.itemDecisionCooldownMs = postTrace ? 6800 : 2500;
         }
       } else if (item === 'telolet-basuri') {
         for (const other of ctx.racers) {
@@ -507,30 +514,29 @@ export class AiRacerManager {
             (other.pos.x - racer.pos.x) ** 2 + (other.pos.z - racer.pos.z) ** 2;
           if (dSq < 14 * 14) {
             itemJustPressed = true;
-            rt.itemDecisionCooldownMs = 2200;
+            rt.itemDecisionCooldownMs = postTrace ? 5600 : 2200;
             break;
           }
         }
       } else if (item === 'jukir-gaib') {
-        // Drop behind when someone is chasing within 28m
         for (const other of ctx.racers) {
           if (other.id === racer.id) continue;
           const ds = spline.deltaS(other.splineS, racer.splineS);
           if (ds > 3 && ds < 28) {
             itemJustPressed = true;
             itemBackward = true;
-            rt.itemDecisionCooldownMs = 2400;
+            rt.itemDecisionCooldownMs = postTrace ? 5800 : 2400;
             break;
           }
         }
       } else if (item === 'gas-melon' || item === 'tahu-bulat-shot') {
-        // Fire forward when a rival is 8..65m ahead
         for (const other of ctx.racers) {
           if (other.id === racer.id) continue;
+          if (postTrace && other.isPlayer && other.stunTimerMs > 0) continue;
           const ds = spline.deltaS(racer.splineS, other.splineS);
           if (ds > 8 && ds < 68 && Math.abs(other.lateralX - racer.lateralX) < 8) {
             itemJustPressed = true;
-            rt.itemDecisionCooldownMs = 2000;
+            rt.itemDecisionCooldownMs = postTrace ? 5600 : 2000;
             break;
           }
         }
